@@ -1,8 +1,8 @@
 // The duel simulation: fixed 60 Hz timestep, seeded RNG, no wall-clock anything.
 // Same seed + same loadouts + same control stream => bit-identical fight.
-import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, toLocal, round } from './math.js';
+import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS } from './potions.js';
 import { computePose, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { toWorld, dirToWorld } from './math.js';
@@ -95,6 +95,47 @@ function segBlocked(seg, opp, oppPose) {
   return false;
 }
 export { restingSeg, segBlocked };   // for the overlap tests
+// The solids two bodies collide with. Forearms and weapons are left out (a reaching hand or blade must not shove
+// the other fighter away: the blade is turned aside by settleOverlaps instead); the shield is a thin cross of two
+// capsules laid across its face, so a tower shield keeps the other fighter off and a buckler barely does.
+const PUSH_ZONES = new Set(['head', 'torso', 'legs']);
+function bodySolids(pose) {
+  const out = pose.caps.filter((c, i) => PUSH_ZONES.has(c.zone) || (c.zone === 'arms' && (i === 2 || i === 4)));
+  const sh = pose.shield;
+  if (sh && sh.radius > 0) {
+    let up = sub(v(0, 1, 0), scale(sh.normal, dot(v(0, 1, 0), sh.normal)));
+    up = len(up) > 1e-4 ? norm(up) : v(1, 0, 0);
+    const side = norm(cross(up, sh.normal)), h = sh.radius * 0.8;   // a thin cross through the disc: upright and level chords
+    out.push({ zone: 'shield', a: add(sh.center, scale(up, -h)), b: add(sh.center, scale(up, h)), r: 0.05 });
+    out.push({ zone: 'shield', a: add(sh.center, scale(side, -h)), b: add(sh.center, scale(side, h)), r: 0.05 });
+  }
+  return out;
+}
+// How far apart (metres, along the line between the two fighters' centres) the bodies must move so that no
+// solid of one overlaps a solid of the other. 0 when they only touch or don't. A floor keeps a fighter from
+// ever standing inside the other through a gap between legs.
+const MIN_CENTRE_GAP = 0.24;
+export function bodyPenetration(fs) {
+  const d = sub(fs[1].pos, fs[0].pos), dl = Math.hypot(d[0], d[2]);
+  const ax = dl > 1e-6 ? v(d[0] / dl, 0, d[2] / dl) : v(1, 0, 0);
+  const A = bodySolids(computePose(fs[0])), B = bodySolids(computePose(fs[1]));
+  let need = Math.max(0, MIN_CENTRE_GAP - dl);
+  for (const a of A) for (const b of B) {
+    const r = segSegDist(a.a, a.b, b.a, b.b);
+    const over = a.r + b.r - r.d;
+    if (over <= 0) continue;
+    // closest points: how much of their separation already lies along the centre axis decides how far to slide
+    const pa = add(a.a, scale(sub(a.b, a.a), r.s)), pb = add(b.a, scale(sub(b.b, b.a), r.t));
+    const sep = sub(pb, pa), along = dot(sep, ax);
+    const lateral = Math.hypot(...sub(sep, scale(ax, along)));
+    const reach = a.r + b.r;
+    if (lateral >= reach) continue;
+    // slide along the axis until the pair is reach apart in 3D
+    need = Math.max(need, Math.sqrt(reach * reach - lateral * lateral) - along);
+  }
+  return round(Math.min(need, 0.6), 1e6);
+}
+
 export function settleOverlaps(fs, poses) {
   for (let i = 0; i < fs.length; i++) {
     const f = fs[i], o = fs[1 - i];
@@ -320,7 +361,23 @@ export class World {
 
   // ---- potions ---------------------------------------------------------------------
   potionLive(f) { return f.potion?.drunk && this.t < f.potion.until ? POTIONS[f.potion.id] : null; }
-  potionMul(f, key) { return this.potionLive(f)?.[key] ?? 1; }
+  // potion and frost chill multiply together
+  potionMul(f, key) { return (this.potionLive(f)?.[key] ?? 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1); }
+
+  // ---- enchantments: a clean body hit (not the haft) from a flaming or frost weapon leaves a status ----------
+  elementHit(att, def, haft) {
+    const e = ELEMENTS[att.loadout.element ?? 'none'];
+    if (!e?.status || haft || def.state === 'dead') return;
+    const key = e.status === 'burn' ? 'burnUntil' : 'chillUntil';
+    const fresh = !(this.t < (def[key] ?? -1));
+    def[key] = round(this.t + e.dur, 1e6);
+    if (fresh) this.log(e.status, def, { by: att.id, dur: e.dur }, `${def.id} ${e.status === 'burn' ? 'catches fire' : 'is chilled'} (${e.dur}s)`);
+  }
+  elementTick(f) {
+    if (!(this.t < (f.burnUntil ?? -1)) || f.state === 'dead') return;
+    f.vitality = Math.max(0, f.vitality - ELEMENTS.fire.burnPerSec * DT);
+    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'burning' }, `${f.id} burns down`); this.finish(this.other(f).id, 'ko'); }
+  }
 
   drink(f) {
     const p = POTIONS[f.potion.id];
@@ -529,13 +586,14 @@ export class World {
         const res = { health: round(-o.vitalityDamage, 10), stamina: round(-o.defenderStamina, 10), stagger: round(o.defenderStagger, 100), shieldWear: round(o.shieldWear, 1000) };
         if (hitZone) {
           att.stats.hits++;
+          this.elementHit(att, def, haft);
           if (haft) att.stats.haftHits++;
-          this.log('hit', att, { target: def.id, zone: hitZone, style, height: a.height, damage: round(o.vitalityDamage, 10), speed: round(speed, 10), counter: a.kind === 'counter', haft, ...res }, `${att.id} ${a.kind === 'counter' ? 'counters' : 'hits'} ${def.id}'s ${hitZone} with ${haft ? 'the haft (too close for the head)' : style.replace('_', ' ')} — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
+          this.log('hit', att, { target: def.id, zone: hitZone, style, height: a.height, damage: round(o.vitalityDamage, 10), speed: round(speed, 10), counter: a.kind === 'counter', haft, at: contactPoint, held: o.vitalityDamage === 0 && Object.values(o.armorWear ?? {}).some((x) => x > 0), element: att.loadout.element ?? 'none', ...res }, `${att.id} ${a.kind === 'counter' ? 'counters' : 'hits'} ${def.id}'s ${hitZone} with ${haft ? 'the haft (too close for the head)' : style.replace('_', ' ')} — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
         } else {
           def.stats[parry ? 'parried' : 'blocked']++;
           if (parry) def.counterUntil = this.t + COUNTER_WINDOW;
           const type = parry ? 'parry' : glancing ? 'glance' : 'block';
-          this.log(type, def, { attacker: att.id, by: blockedBy, style, height: a.height, glancing, ...res },
+          this.log(type, def, { attacker: att.id, by: blockedBy, style, height: a.height, glancing, at: contactPoint, ...res },
             `${def.id} ${parry ? 'parries' : glancing ? 'turns a glancing blow off the shield rim of' : 'blocks'} ${att.id}'s ${style.replace('_', ' ')} with ${blockedBy} — ${res.stamina} stamina, ${res.health} health, stagger ${res.stagger}s`);
         }
       });
@@ -805,11 +863,13 @@ export class World {
       this.clampToCircle(f, true);
     }
     if (fs[0].state !== 'clinch') {
+      // bodies collide limb against limb: head, torso, thighs, shins, upper arms and the shield face,
+      // the same capsules the hits use, not a circle round the feet. Depth is measured across the ground plane.
       const d = sub(fs[1].pos, fs[0].pos);
       const dl = Math.hypot(d[0], d[2]);
-      const minD = (fs[0].state === 'down' || fs[1].state === 'down') ? 0.35 : 0.62;
-      if (dl < minD && dl > 1e-6) {
-        const push = scale(v(d[0] / dl, 0, d[2] / dl), (minD - dl) / 2);
+      const pen = dl > 1e-6 ? bodyPenetration(fs) : 0;
+      if (pen > 0) {
+        const push = scale(v(d[0] / dl, 0, d[2] / dl), pen / 2);
         const axisN = norm(v(d[0], 0, d[2]));
         const closing = dot(sub(fs[0].vel, fs[1].vel), axisN);
         if (closing > 1.2) {
@@ -835,6 +895,7 @@ export class World {
         if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'bleeding' }, `${f.id} collapses`); this.finish(this.other(f).id, 'ko'); }
       }
       if (f.state !== 'dead') this.potionTick(f);
+      this.elementTick(f);
       // balance: recovers while upright, and a fighter who has lost it stumbles
       f.balance = Math.min(1, f.balance + (f.state === 'idle' ? 0.9 : f.state === 'action' ? 0.4 : 0.2) * DT);
       if (f.balance < 0.2 && (f.state === 'idle' || f.state === 'action')) {
@@ -925,6 +986,7 @@ export class World {
       walkPhase: f.walkPhase, stepAmp: f.stepAmp, stepDir: [...f.stepDir], stamina: f.stamina, staminaMax: f.profile.staminaMax,
       vitality: f.vitality, counterUntil: f.counterUntil, rollOpenUntil: f.rollOpenUntil, heaveReadyAt: f.heaveReadyAt, skidUntil: f.skidUntil, clinch: f.clinch ? { ...f.clinch } : null,
       shieldRaise: f.shieldRaise, shieldWant: f.shieldWant, shieldBroken: f.shieldBroken, shieldCondition: f.shieldCondition, armorCondition: { ...f.armorCondition }, armorMax: { ...f.armorMax }, balance: f.balance, deflect: [...f.deflect],
+      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1),
       potion: f.potion ? { ...f.potion, live: !!this.potionLive(f), left: this.potionLive(f) ? round(f.potion.until - this.t, 10) : 0 } : null,
     }));
   }

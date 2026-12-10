@@ -1,4 +1,4 @@
-// The coliseum: dusty sand, worn stone tiers, torches, banners, a dim crowd. All textures are
+// The arena: dusty sand, then either the coliseum's stone tiers and crowd or an open map's own edge; torches, banners. All textures are
 // painted procedurally on canvases, so there are no external assets and nothing licensed to track.
 import * as THREE from 'three';
 import { MAPS } from './maps.js';
@@ -165,6 +165,97 @@ function plankTexture(tint) {
   }, { repeat: [1, 1] });
 }
 
+// The edge of an open map: what stands where a coliseum would have its wall. Plain geometry, seeded, view only.
+//   rocks  — a loose ring of boulders (basalt, granite)       henge  — standing stones, some with lintels, snow drifts
+//   fence  — post-and-rail timber fence                         pit    — the sheer cut face of a quarry, rubble at its foot
+//   stakes — leaning wooden stakes and reed beds, still pools
+function buildEdge(arena, M, radius, rnd, setting, { stoneA }) {
+  const [sh, ss, sl] = M.stone.wall;
+  const rockMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${sh},${ss}%,${sl}%)`), roughness: 1, flatShading: true });
+  const rockMat2 = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${sh},${ss}%,${Math.max(8, sl - 9)}%)`), roughness: 1, flatShading: true });
+  const wood = M.wood ?? [28, 30];
+  const timber = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${wood[0]},${wood[1]}%,24%)`), roughness: 0.95 });
+  const put = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; arena.add(mesh); return mesh; };
+  const boulder = (a, r, size, mat) => {
+    const g = new THREE.DodecahedronGeometry(size, 1), v = g.attributes.position;
+    for (let i = 0; i < v.count; i++) { const k = 0.78 + rnd() * 0.4; v.setXYZ(i, v.getX(i) * k, v.getY(i) * k * 0.72, v.getZ(i) * k); }
+    g.computeVertexNormals();
+    const m = put(new THREE.Mesh(g, mat), Math.cos(a) * r, size * 0.32, Math.sin(a) * r); m.rotation.set(rnd() * 0.4, rnd() * TAU, rnd() * 0.4); return m;
+  };
+  const snow = M.peaks?.cap ? new THREE.MeshStandardMaterial({ color: M.peaks.cap, roughness: 0.9 }) : null;
+
+  if (setting === 'rocks') {
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * TAU + (rnd() - 0.5) * 0.12, big = rnd() < 0.3;
+      boulder(a, radius + 1.0 + rnd() * 0.7 + (big ? 0.5 : 0), big ? 0.75 + rnd() * 0.45 : 0.3 + rnd() * 0.35, rnd() < 0.5 ? rockMat : rockMat2);
+    }
+    for (let i = 0; i < 40; i++) { const a = rnd() * TAU; boulder(a, radius + 3 + rnd() * 14, 0.2 + rnd() * 0.6, rockMat2); }   // scree beyond
+  } else if (setting === 'henge') {
+    const n = 14;
+    const top = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + TAU / (2 * n), r = radius + 1.35, h = 2.4 + rnd() * 0.7;
+      const st = put(new THREE.Mesh(new THREE.BoxGeometry(0.75, h, 0.45), rnd() < 0.5 ? rockMat : rockMat2), Math.cos(a) * r, h / 2 - 0.1, Math.sin(a) * r);
+      st.lookAt(0, st.position.y, 0); st.rotateZ((rnd() - 0.5) * 0.08); top.push([a, h]);
+      if (snow) { const c = put(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.08, 0.5), snow), st.position.x, h - 0.06, st.position.z); c.rotation.copy(st.rotation); }
+    }
+    for (let i = 0; i < n; i += 2) {   // lintels across every other pair
+      const [a0, h0] = top[i], [a1, h1] = top[(i + 1) % n], am = (a0 + a1) / 2 + (i + 1 === n ? Math.PI : 0), r = radius + 1.35;
+      const span = 2 * r * Math.sin(Math.PI / n) + 0.75, y = Math.min(h0, h1) + 0.12;
+      const l = put(new THREE.Mesh(new THREE.BoxGeometry(span, 0.32, 0.5), rockMat2), Math.cos(am) * r * Math.cos(Math.PI / n), y, Math.sin(am) * r * Math.cos(Math.PI / n));
+      l.lookAt(0, y, 0);
+      if (snow) { const c = put(new THREE.Mesh(new THREE.BoxGeometry(span, 0.07, 0.52), snow), l.position.x, y + 0.19, l.position.z); c.rotation.copy(l.rotation); }
+    }
+    if (snow) for (let i = 0; i < 26; i++) {   // drifts banked against the edge
+      const a = rnd() * TAU, d = put(new THREE.Mesh(new THREE.SphereGeometry(0.9 + rnd() * 1.1, 12, 6, 0, TAU, 0, Math.PI / 2), snow), 0, -0.05, 0);
+      const r = radius + 1.2 + rnd() * 4; d.position.set(Math.cos(a) * r, -0.05, Math.sin(a) * r); d.scale.y = 0.28 + rnd() * 0.2; d.castShadow = false;
+    }
+  } else if (setting === 'fence') {
+    const n = 44, r = radius + 0.95;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU; if (i % 11 === 5) continue;   // a few gaps where gates would be
+      const p = put(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 1.25, 7), timber), Math.cos(a) * r, 0.6, Math.sin(a) * r); p.rotation.z = (rnd() - 0.5) * 0.07;
+      for (const y of [0.45, 0.95]) {   // rails to the next post
+        if ((i + 1) % 11 === 5) continue;
+        const a1 = ((i + 1) / n) * TAU, len = 2 * r * Math.sin(Math.PI / n), am = (a + a1) / 2, rm = r * Math.cos(Math.PI / n);
+        const rail = put(new THREE.Mesh(new THREE.BoxGeometry(len + 0.06, 0.07, 0.05), timber), Math.cos(am) * rm, y + (rnd() - 0.5) * 0.04, Math.sin(am) * rm);
+        rail.lookAt(0, rail.position.y, 0); rail.rotateZ((rnd() - 0.5) * 0.05);
+      }
+    }
+    const tuft = new THREE.MeshStandardMaterial({ color: M.floor.tufts ?? '#5d6b34', roughness: 1, flatShading: true });
+    for (let i = 0; i < 70; i++) { const a = rnd() * TAU, rr = radius + 1.2 + rnd() * 10; const t = put(new THREE.Mesh(new THREE.ConeGeometry(0.18 + rnd() * 0.15, 0.3 + rnd() * 0.3, 5), tuft), Math.cos(a) * rr, 0.12, Math.sin(a) * rr); t.castShadow = false; }
+  } else if (setting === 'pit') {
+    const R = radius + 2.6, H = M.rim ?? 6;
+    const face = stoneA.clone(); face.repeat.set(18, 3); face.needsUpdate = true;
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(R, R + 0.6, H, 40, 3, true), new THREE.MeshStandardMaterial({ map: face, roughness: 1, side: THREE.BackSide, flatShading: true }));
+    const v = wall.geometry.attributes.position;   // chisel the face so it reads as cut rock, not a pipe
+    for (let i = 0; i < v.count; i++) { const k = 1 + (rnd() - 0.5) * 0.06; v.setX(i, v.getX(i) * k); v.setZ(i, v.getZ(i) * k); }
+    wall.geometry.computeVertexNormals(); wall.position.y = H / 2 - 0.02; wall.receiveShadow = true; arena.add(wall);
+    const top = new THREE.Mesh(new THREE.RingGeometry(R + 0.3, 90, 64, 1), new THREE.MeshStandardMaterial({ color: M.ground ?? M.floor.base, roughness: 1 }));
+    top.rotation.x = -Math.PI / 2; top.position.y = H; arena.add(top);
+    for (let i = 0; i < 30; i++) { const a = rnd() * TAU; boulder(a, R - 0.4 - rnd() * 0.9, 0.25 + rnd() * 0.55, rnd() < 0.5 ? rockMat : rockMat2); }   // rubble at the foot
+    for (let i = 0; i < 8; i++) {   // squared blocks the cutters left
+      const a = rnd() * TAU, rr = R - 0.9 - rnd() * 0.5, b = put(new THREE.Mesh(new THREE.BoxGeometry(0.9 + rnd() * 0.6, 0.6 + rnd() * 0.4, 0.6 + rnd() * 0.4), rockMat), Math.cos(a) * rr, 0.35, Math.sin(a) * rr);
+      b.rotation.y = rnd() * TAU;
+    }
+  } else if (setting === 'stakes') {
+    const n = 52, r = radius + 0.95;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + (rnd() - 0.5) * 0.04, h = 1.0 + rnd() * 0.7;
+      const st = put(new THREE.Mesh(new THREE.ConeGeometry(0.07, h, 6), timber), Math.cos(a) * r, h / 2 - 0.15, Math.sin(a) * r);
+      st.lookAt(0, st.position.y, 0); st.rotateX(-Math.PI / 2 + 0.35 + (rnd() - 0.5) * 0.15);   // leaning out, points away from the fight
+      st.rotateX(Math.PI);
+    }
+    const reedM = new THREE.MeshStandardMaterial({ color: M.floor.tufts ?? '#4a5228', roughness: 1 });
+    for (let c = 0; c < 26; c++) {
+      const a = rnd() * TAU, rr = radius + 1.6 + rnd() * 9;
+      for (let k = 0; k < 9; k++) { const h = 0.8 + rnd() * 0.9, x = Math.cos(a) * rr + (rnd() - 0.5) * 0.8, z = Math.sin(a) * rr + (rnd() - 0.5) * 0.8; const reed = put(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.018, h, 4), reedM), x, h / 2, z); reed.rotation.set((rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3); reed.castShadow = false; }
+    }
+    const pool = new THREE.MeshStandardMaterial({ color: '#23271f', roughness: 0.15, metalness: 0.2 });
+    for (let i = 0; i < 9; i++) { const a = rnd() * TAU, rr = radius + 2 + rnd() * 8; const w = put(new THREE.Mesh(new THREE.CircleGeometry(0.8 + rnd() * 1.4, 20), pool), Math.cos(a) * rr, 0.0, Math.sin(a) * rr); w.rotation.x = -Math.PI / 2; w.scale.y = 0.6 + rnd() * 0.4; w.castShadow = false; }
+  }
+}
+
 export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const M = MAPS[map] ?? MAPS.coliseum;
   const arena = new THREE.Group(); scene.add(arena);
@@ -189,6 +280,9 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${M.floor.rake[0]})`), transparent: true, opacity: 0.55 });
   if (M.ring) for (const r of [2.9]) { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.04, r + 0.04, 96), ringMat); m.rotation.x = -Math.PI / 2; m.position.y = 0.004; arena.add(m); }
 
+  // Setting: only the coliseum is a walled bowl with stands. Every other map is open ground with its own edge
+  // (boulders, standing stones, a fence, stakes, a quarry face) and a few onlookers on foot, or none.
+  const setting = M.setting ?? 'bowl', bowlMap = setting === 'bowl';
   // stepped bowl: wall, then tiers climbing outward
   const stoneA = M.wood ? plankTexture(M.wood) : stoneTexture('#6f685d', [96, 52], M.stone.wall); stoneA.repeat.set(M.wood ? 28 : 24, 1); stoneA.wrapS = stoneA.wrapT = THREE.RepeatWrapping;
   const stoneB = M.wood ? plankTexture(M.wood) : stoneTexture('#5f594f', [128, 48], M.stone.stand); stoneB.repeat.set(M.wood ? 60 : 40, M.wood ? 1 : 3); stoneB.wrapS = stoneB.wrapT = THREE.RepeatWrapping;
@@ -196,31 +290,34 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const prof = [[radius + 0.65, -0.05], [radius + 0.65, 2.1], [radius + 0.95, 2.1]];
   let rr = radius + 0.95, hh = 2.1;
   for (let i = 0; i < tiers; i++) { hh += 0.55; prof.push([rr, hh]); rr += 0.95; prof.push([rr, hh]); }
-  const bowl = new THREE.Mesh(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 128),
-    new THREE.MeshStandardMaterial({ map: stoneB, roughness: 0.95, side: THREE.DoubleSide }));
-  bowl.receiveShadow = true; arena.add(bowl);
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.64, radius + 0.64, 2.15, 128, 1, true),
-    new THREE.MeshStandardMaterial({ map: stoneA, roughness: 0.95, side: THREE.BackSide }));
-  wall.position.y = 1.02; wall.receiveShadow = true; arena.add(wall);
-  const cap = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.8, 0.14, 8, 128), new THREE.MeshStandardMaterial({ color: M.stone.cap, roughness: 0.9 }));
-  cap.rotation.x = Math.PI / 2; cap.position.y = 2.12; arena.add(cap);
+  if (bowlMap) {
+    const bowl = new THREE.Mesh(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 128),
+      new THREE.MeshStandardMaterial({ map: stoneB, roughness: 0.95, side: THREE.DoubleSide }));
+    bowl.receiveShadow = true; arena.add(bowl);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.64, radius + 0.64, 2.15, 128, 1, true),
+      new THREE.MeshStandardMaterial({ map: stoneA, roughness: 0.95, side: THREE.BackSide }));
+    wall.position.y = 1.02; wall.receiveShadow = true; arena.add(wall);
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.8, 0.14, 8, 128), new THREE.MeshStandardMaterial({ color: M.stone.cap, roughness: 0.9 }));
+    cap.rotation.x = Math.PI / 2; cap.position.y = 2.12; arena.add(cap);
+  } else buildEdge(arena, M, radius, rnd, setting, { stoneA, stoneB });
 
   // outer colonnade with a lintel and a dusk sky behind it
   const colMat = new THREE.MeshStandardMaterial({ color: M.stone.column, roughness: 0.9 });
   const outerR = rr + 1.4, colH = 7.5;
-  for (let i = 0; i < (M.colonnade === false ? 0 : 32); i++) {
+  for (let i = 0; i < (M.colonnade === false || !bowlMap ? 0 : 32); i++) {
     const a = (i / 32) * TAU;
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, colH, 10), colMat);
     col.position.set(Math.cos(a) * outerR, hh + colH / 2 - 0.4, Math.sin(a) * outerR); col.castShadow = false; arena.add(col);
   }
-  if (M.colonnade !== false) {
+  if (M.colonnade !== false && bowlMap) {
     const lintel = new THREE.Mesh(new THREE.TorusGeometry(outerR, 0.55, 8, 128), colMat);
     lintel.rotation.x = Math.PI / 2; lintel.position.y = hh + colH - 0.2; arena.add(lintel);
   }
   // open ground beyond the stand, tinted like the map's far floor, so outdoor maps have a horizon to stand on
-  if (M.colonnade === false) {
-    const ground = new THREE.Mesh(new THREE.RingGeometry(rr - 0.2, 90, 64, 1), new THREE.MeshStandardMaterial({ color: M.ground ?? M.floor.base, roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = hh - 0.02 - (M.groundDrop ?? 0); arena.add(ground);
+  if (M.colonnade === false || !bowlMap) {
+    const gIn = bowlMap ? rr - 0.2 : radius + 0.55, gY = bowlMap ? hh - 0.02 - (M.groundDrop ?? 0) : -0.01;
+    const ground = new THREE.Mesh(new THREE.RingGeometry(gIn, 90, 96, 1), new THREE.MeshStandardMaterial({ color: M.ground ?? M.floor.base, roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = gY; ground.receiveShadow = true; arena.add(ground);
   }
   const sky = new THREE.Mesh(new THREE.SphereGeometry(80, 32, 16), new THREE.MeshBasicMaterial({
     side: THREE.BackSide, fog: false,
@@ -258,20 +355,22 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   }
 
   // crowd: dim, mostly still, a slow shimmer
-  const crowdN = 900;
+  const crowdN = bowlMap ? 900 : (M.onlookers ?? 0);
   const bodyGeo = new THREE.CapsuleGeometry(0.2, 0.42, 3, 6), headGeo = new THREE.SphereGeometry(0.13, 8, 6);
   const bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 1 }), crowdN);
   const heads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: '#8a6a52', roughness: 1 }), crowdN);
   const col = new THREE.Color(); const crowd = [];
   for (let i = 0; i < crowdN; i++) {
     const tier = Math.floor(rnd() * tiers);
-    const rad = radius + 1.25 + tier * 0.95 + rnd() * 0.5;
-    const y = 2.1 + (tier + 1) * 0.55;
-    const a = rnd() * TAU;
+    // open maps: onlookers stand on the ground in a loose band beyond the edge (or on the quarry rim), in clumps
+    const rim = M.rim ?? 0;
+    const rad = bowlMap ? radius + 1.25 + tier * 0.95 + rnd() * 0.5 : (rim ? radius + 2.2 + rnd() * 1.4 : radius + 2.4 + rnd() * 2.2);
+    const y = bowlMap ? 2.1 + (tier + 1) * 0.55 : rim;
+    const a = bowlMap ? rnd() * TAU : ((Math.floor(rnd() * 9) + 0.5) / 9) * TAU + (rnd() - 0.5) * 0.45;
     crowd.push({ x: Math.cos(a) * rad, y, z: Math.sin(a) * rad, ph: rnd() * TAU, s: 0.85 + rnd() * 0.3, a });
     const C = M.crowd; col.setHSL(rnd() < 0.5 ? C.hue[0] + rnd() * C.hue[1] : rnd(), C.sat[0] + rnd() * C.sat[1], C.light[0] + rnd() * C.light[1]); bodies.setColorAt(i, col);
   }
-  bodies.castShadow = false; arena.add(bodies, heads);
+  bodies.castShadow = false; if (crowdN) arena.add(bodies, heads);
   const dummy = new THREE.Object3D();
   const placeCrowd = (time) => {
     for (let i = 0; i < crowdN; i++) {
@@ -307,8 +406,8 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const torches = [];
   const flameMat = new THREE.MeshBasicMaterial({ color: '#ffb347', fog: false });
   const glowTex = canvasTex(64, 64, (g, w, h) => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,200,110,0.95)'); gr.addColorStop(0.35, 'rgba(255,140,50,0.35)'); gr.addColorStop(1, 'rgba(255,100,20,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU + TAU / 16, r2 = radius + 0.52;   // against the wall face, outside the painted ring
+  for (let i = 0; i < (bowlMap ? 8 : (M.torches ?? 4) * 2); i += bowlMap ? 1 : 2) {
+    const a = (i / 8) * TAU + TAU / 16, r2 = radius + (bowlMap ? 0.52 : 0.85);   // against the wall face, outside the painted ring
     const g = new THREE.Group(); g.position.set(Math.cos(a) * r2, 0, Math.sin(a) * r2); arena.add(g);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.9, 8), woodMat); pole.position.y = 0.95; pole.castShadow = true; g.add(pole);
     const bowlM = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.09, 0.2, 10, 1, true), ironMat); bowlM.position.y = 1.95; g.add(bowlM);
@@ -326,9 +425,18 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const hang = (insId, a, y = 2.0, scale = 1) => {
     const m = new THREE.Mesh(bannerGeo, new THREE.MeshStandardMaterial({ map: bannerTexture(insId), roughness: 0.95, side: THREE.DoubleSide }));
     m.position.set(Math.cos(a) * (radius + 0.58), y + 2.1 * scale / 2, Math.sin(a) * (radius + 0.58)); m.lookAt(0, m.position.y, 0); m.scale.setScalar(scale); m.castShadow = false;
-    m.userData = { base: bannerGeo.attributes.position.array.slice(), ph: rnd() * TAU, ins: insId }; arena.add(m); banners.push(m); return m;
+    m.userData = { base: bannerGeo.attributes.position.array.slice(), ph: rnd() * TAU, ins: insId }; arena.add(m); banners.push(m);
+    if (!bowlMap) {   // no wall to hang from: a standard on a pole, pushed out past the edge
+      const out = radius + 1.0, top = y + 2.1 * scale + 0.25;
+      m.position.set(Math.cos(a) * out, m.position.y, Math.sin(a) * out);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, top, 8), woodMat);
+      pole.position.set(Math.cos(a) * (out + 0.05), top / 2, Math.sin(a) * (out + 0.05)); pole.castShadow = true; arena.add(pole);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3 * scale, 6), woodMat);
+      bar.position.set(m.position.x, top - 0.12, m.position.z); bar.lookAt(0, bar.position.y, 0); bar.rotateX(Math.PI / 2); bar.rotateZ(Math.PI / 2); arena.add(bar);
+    }
+    return m;
   };
-  for (let i = 0; i < 22; i++) { if (i % 2 === 1) hang(ids[(i >> 1) % ids.length], (i / 22) * TAU + 0.1, 0.1, 0.62); }
+  for (let i = 0; i < (bowlMap ? 22 : 0); i++) { if (i % 2 === 1) hang(ids[(i >> 1) % ids.length], (i / 22) * TAU + 0.1, 0.1, 0.62); }
   const hero = { red: hang('rome', -Math.PI / 2 - 0.34, 0.55, 1.35), blue: hang('rome', Math.PI / 2 + 0.34, 0.55, 1.35) };
   hero.red2 = hang('rome', -Math.PI / 2 + 0.34, 0.55, 1.35); hero.blue2 = hang('rome', Math.PI / 2 - 0.34, 0.55, 1.35);
   // Fighters start at z = -2.2 (red) and z = +2.2 (blue); three.js z maps to the sim's z, x to x.

@@ -45,12 +45,12 @@ export const PERSONALITIES = {
     name: 'Berserker', blurb: 'Never stops swinging. Crowds in, trades blows, and only breathes when it is spent.',
     rangeBias: -0.2, initiative: 1.8, patience: -0.15, blockBias: -0.2, evadeBias: -0.15, rollBias: -0.2, stopBias: 0.5, feintWary: 0.3,
     recoverAt: 0.14, recoverUntil: 0.35, thinkMul: 0.55, press: 0.8, highBias: 0.1, closeChance: 0.4, close: { shove: 0.2, kick: 0.1, step: -0.3 },
-    weapons: ['axe', 'mace', 'hatchet', 'greataxe'], shield: 'round',
+    weapons: ['axe', 'mace', 'hatchet', 'greataxe', 'falchion'], shield: 'round',
     stances: { roof: 0.8, tail: 0.6, brawler: 0.7, ox: 0.2 } },
-  trickster: { aggression: 0.5, caution: 0.55, feintRate: 0.8, grapple: 0.2, footwork: 0.9, armorTaste: 'balanced',
+  trickster: { aggression: 0.5, caution: 0.55, feintRate: 0.95, grapple: 0.2, footwork: 0.9, armorTaste: 'balanced',
     name: 'Trickster', blurb: 'Feints constantly, switches direction, and never throws the same line twice in a row.',
     strafeKeep: 0.4, strafeTime: [0.35, 1.0], lineNoise: 0.18, feintWary: 1.2, rollBias: 0.25, thinkMul: 0.8, close: { kick: 0.3, step: 0.2 },
-    weapons: ['sword', 'hatchet', 'spear', 'longsword'], shield: 'heater',
+    weapons: ['sword', 'hatchet', 'spear', 'longsword', 'cutlass', 'rapier'], shield: 'heater',
     stances: { gate: 0.7, hip: 0.6, ox: 0.4, plow: 0.4, hanging: 0.3 } },
   grappler: { aggression: 0.7, caution: 0.4, feintRate: 0.15, grapple: 1.0, footwork: 0.45, armorTaste: 'heavy',
     name: 'Grappler', blurb: 'Walks through the weapon to grab, shove and throw. Pins people on the fence.',
@@ -65,7 +65,7 @@ export const PERSONALITIES = {
   skirmisher: { aggression: 0.6, caution: 0.6, feintRate: 0.3, grapple: 0.05, footwork: 1.0, armorTaste: 'balanced',
     name: 'Skirmisher', blurb: 'Hit and run: darts in for one strike, then backs out of reach before the answer comes.',
     initiative: 1.3, evadeBias: 0.1, rollBias: 0.35, hitRun: 1.0, strafeKeep: 0.6, close: { step: 0.7, kick: -0.2 },
-    weapons: ['spear', 'sword', 'hatchet', 'longsword'], shield: 'heater',
+    weapons: ['spear', 'sword', 'hatchet', 'longsword', 'cutlass', 'sabre'], shield: 'heater',
     stances: { longpoint: 0.8, hip: 0.5, gate: 0.4, tail: 0.3 } },
 };
 // A style with every lever filled in. Unknown ids fall back to the duelist.
@@ -205,6 +205,11 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       maul: { overhead: 0.25, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.2 },
       axe: { overhead: 0.15, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.0, thrust: -0.4 },
       greataxe: { overhead: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.3 },
+      cutlass: { diag_r: 0.2, horizontal_r: 0.15, diag_l: 0.12, horizontal_l: 0.05, overhead: 0.05, thrust: -0.1 },
+      sabre: { diag_r: 0.2, horizontal_r: 0.12, diag_l: 0.15, horizontal_l: 0.05, overhead: 0.1, thrust: 0.0 },
+      falchion: { diag_r: 0.2, overhead: 0.15, horizontal_r: 0.1, diag_l: 0.1, horizontal_l: 0.0, thrust: -0.25 },
+      rapier: { thrust: 0.35, diag_r: 0.0, diag_l: 0.0, horizontal_r: -0.1, horizontal_l: -0.1, overhead: -0.2 },
+      gladius: { thrust: 0.3, diag_r: 0.1, diag_l: 0.05, horizontal_r: 0.0, horizontal_l: 0.0, overhead: -0.1 },
       hatchet: { diag_r: 0.2, horizontal_r: 0.12, overhead: 0.1, diag_l: 0.1, horizontal_l: 0.0, thrust: -0.5 },
       spear: { thrust: 0.3, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.05 },
       halberd: { thrust: 0.2, overhead: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05 },
@@ -240,9 +245,9 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   }
 
   const WEAPON_PREFS = {
-    duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword'],
+    duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword', 'sabre', 'gladius'],
     bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe'],
-    fencer: ['sword', 'spear', 'longsword', 'hatchet'],
+    fencer: ['sword', 'spear', 'longsword', 'hatchet', 'rapier', 'sabre'],
   };
 
   // Pick ancestry, inspiration and loadout from the published rules and the shared gear budget.
@@ -338,13 +343,19 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       }
       why.stance = `${stance} scored ${bestS.toFixed(2)}${asked ? ` (asked for ${asked}, which does not fit a ${weapon}${shield !== 'none' ? ' + ' + shield : ''})` : ''}`;
     }
-    const edgedWeapon = ['sword','longsword','axe','greataxe','spear','dagger','hatchet'].includes(weapon);
-    // the weapon is forged from the metal the corner wears most (leather armour has no blade); a standing build can name one
+    const edgedWeapon = !!(WEAPONS[weapon]?.damage?.cut || WEAPONS[weapon]?.damage?.pierce);
+    // the weapon is usually forged from the metal the corner wears most (leather armour has no blade); otherwise any
+    // armour metal (never leather) or plain steel. A standing build can name one. Fists have nothing to forge.
+    const gearRng = makeRng((seed ^ 0xf02e) >>> 0);   // its own stream: the forge never shifts the fight's dice
     const worn = Object.values(armor).filter((m) => m && BLADES[m]);
     const mostWorn = worn.sort((x, y) => worn.filter((m) => m === y).length - worn.filter((m) => m === x).length)[0];
-    const wanted = build?.blade ?? mostWorn ?? 'steel';
-    const blade = BLADES[wanted] && (wanted !== 'obsidian' || edgedWeapon) ? wanted : 'steel';
-    return { ancestry, inspiration, weapon, blade, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+    const METALS = ['steel', 'iron', 'bronze', 'gold', 'emerald', 'sapphire', 'ruby', 'diamond', 'netherite'];
+    const wanted = force.blade ?? build?.blade ?? (mostWorn && gearRng.next() < 0.6 ? mostWorn : METALS[Math.floor(gearRng.next() * METALS.length)]);
+    const blade = weapon === 'unarmed' ? 'steel' : BLADES[wanted] && (!BLADES[wanted].edgedOnly || edgedWeapon) ? wanted : 'steel';
+    // about one fighter in four carries an enchanted weapon: flaming or frost
+    const er = gearRng.next();
+    const element = force.element ?? build?.element ?? (weapon === 'unarmed' ? 'none' : er < 0.13 ? 'fire' : er < 0.25 ? 'frost' : 'none');
+    return { ancestry, inspiration, weapon, blade, element, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
   // One flask a round. Personality and gear tilt it; a little variety between rounds.

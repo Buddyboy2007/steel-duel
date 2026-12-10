@@ -19,13 +19,14 @@ import { scenarioFrom, randomMatchup, cornersFromParams } from '../src/sim/custo
 import { setActivePicks, cornerColors } from '../src/sim/roster.js';
 import { DT, ARENA } from '../src/sim/world.js';
 import { computePose } from '../src/sim/pose.js';
-import { WEAPONS } from '../src/sim/catalog.js';
+import { WEAPONS, ELEMENTS } from '../src/sim/catalog.js';
 import { POTIONS } from '../src/sim/potions.js';
 import { buildFeed } from '../src/sim/feed.js';
 import { skinFor } from '../src/sim/vanity.js';
 import { buildArena } from './arena.js';
 import { mapFor } from './maps.js';
-import { FighterView, lerpPose } from './fighter.js';
+import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
+import { CombatFX } from './fx.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
 import { sfx, isMuted } from './sound.js';
@@ -132,6 +133,21 @@ function updateSparks(dt) {
     C[i * 3] = s.c[0] * a; C[i * 3 + 1] = s.c[1] * a; C[i * 3 + 2] = s.c[2] * a;
   }
   sparkGeo.attributes.position.needsUpdate = true; sparkGeo.attributes.color.needsUpdate = true;
+}
+
+// slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
+const fx = new CombatFX(scene);
+// a swing's trail takes the enchantment's glow, else a pale tint of the blade's metal
+const trailCache = new Map();
+function trailColor(lo) {
+  const k = `${lo?.weapon}|${lo?.blade}|${lo?.element}`;
+  if (!trailCache.has(k)) trailCache.set(k, lo?.weapon === 'unarmed' ? '#000000' : trailColorOf(lo));
+  return trailCache.get(k);
+}
+function trailColorOf(lo) {
+  const e = ELEMENTS[lo?.element]; if (e?.glow) return e.glow;
+  const m = lo?.blade && lo.blade !== 'steel' ? MATERIAL_LOOK[lo.blade]?.color : null;
+  return m ? new THREE.Color(m).lerp(new THREE.Color('#ffffff'), 0.55) : '#e8eef8';
 }
 
 // collider debug (D): body capsules, weapon segment, shield disc, straight from computePose
@@ -295,12 +311,20 @@ function onEvent(e) {
   if (e.type === 'hit') {
     const p = poseOf(e.target); const c = col(e.target);
     const J = p?.joints; const at = J ? (e.zone === 'head' ? J.head : e.zone === 'legs' ? J.kneeL : e.zone === 'arms' ? J.elbowR : J.chest) : [0, 1, 0];
-    burst(at, '#ff3a1c', 10 + Math.min(30, (e.damage ?? 10) * 0.8), 2.2);
-    if (c) views[c].flash('#ff2a12', 0.24);
+    const pt = e.at ?? at, heavy = Math.min(1.6, 0.8 + (e.damage ?? 8) / 25);
+    if (e.held) burst(pt, '#ffd27a', 14, 3);                    // armour took it: sparks off the plate
+    else burst(pt, '#ff3a1c', 10 + Math.min(30, (e.damage ?? 10) * 0.8), 2.2);
+    if (e.element === 'fire') burst(pt, '#ff8a2a', 14, 1.6, -1.5);       // embers drift up
+    if (e.element === 'frost') burst(pt, '#d8f6ff', 14, 2.4, 6);
+    fx.hit(pt, { held: !!e.held, element: e.element, heavy });
+    if (c) views[c].flash(e.held ? '#ffe2a0' : '#ff2a12', 0.24);
   } else if (e.type === 'block' || e.type === 'parry' || e.type === 'glance') {
     const p = poseOf(e.who); const c = col(e.who);
     const at = e.by === 'shield' && p?.shield ? p.shield.center : p ? p.weapon.b : [0, 1, 0];
-    burst(at, e.type === 'parry' ? '#fff3c4' : '#ffc040', e.type === 'glance' ? 6 : 16, 3);
+    const pt = e.at ?? at, weapon = e.by === 'weapon';
+    burst(pt, e.type === 'parry' ? '#fff3c4' : '#ffc040', e.type === 'glance' ? 6 : weapon ? 28 : 16, weapon ? 3.8 : 3);
+    if (e.type !== 'glance') fx.block(pt, { shieldNormal: e.by === 'shield' ? p?.shield?.normal : null, parry: e.type === 'parry', weapon });
+    else fx.glint(pt);
     if (c) { views[c].pulseShield(); views[c].flash(e.type === 'parry' ? '#ffffff' : '#c7a35a', 0.12); }
   } else if (e.type === 'armor_break' || e.type === 'shield_break') {
     const p = poseOf(e.who), c = col(e.who);
@@ -759,6 +783,8 @@ function frame(t) {
   }
   if (colGrp.visible) drawColliders(COLORS.map((c) => now_[c].pose && { ...now_[c].pose, strike: WEAPONS[now_[c].snap.loadout.weapon]?.strike }));
   updateSparks(dt);
+  for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
+  fx.update(dt, camera);
   arena.update(clock, dt);
   updateCamera(dt, clock);
   separateLabels();

@@ -30,7 +30,7 @@
 //
 // `seq` rises by one per published document and `wallTime` is stamped by the publisher; an overlay that
 // stops receiving new documents must say so rather than keep showing the last numbers.
-import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS, GEAR_BUDGET, classLabel, shieldClass } from './catalog.js';
+import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS, GEAR_BUDGET, classLabel, shieldClass, BLADES, ELEMENTS } from './catalog.js';
 import { fighterView } from './world.js';
 import { stanceCard } from './stances.js';
 import { PERSONALITIES } from '../agents/reactive.js';
@@ -69,6 +69,15 @@ function styleFeed(id, identity) {
   return p ? { id, name: p.name, blurb: p.blurb, own: !!identity?.style && identity.style === id && identity.picksBy !== 'stand-in' } : null;
 }
 
+// "Flaming ruby cutlass": the enchantment, then the metal (plain steel and bare fists say nothing), then the weapon
+function forgedName(lo, base) {
+  const parts = [];
+  if (lo.element && lo.element !== 'none') parts.push(ELEMENTS[lo.element]?.name ?? lo.element);
+  if (lo.weapon !== 'unarmed' && lo.blade && lo.blade !== 'steel') parts.push(BLADES[lo.blade]?.name ?? lo.blade);
+  if (!parts.length) return base;
+  return `${parts.join(' ')} ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
+}
+
 export function fighterFeed(color, side, match, snap, vanity, shades = null) {
   const lo = match.loadouts[side], w = WEAPONS[lo.weapon], sh = SHIELDS[lo.shield ?? 'none'];
   const mats = match.rules.describe().materials ?? {};
@@ -85,7 +94,7 @@ export function fighterFeed(color, side, match, snap, vanity, shades = null) {
     stance: lo.stance ? { id: lo.stance, name: stanceCard(lo.stance)?.name ?? lo.stance, blurb: stanceCard(lo.stance)?.blurb ?? '' } : null,
     ancestry: { id: lo.ancestry, name: ANCESTRIES[lo.ancestry]?.name ?? lo.ancestry },
     inspiration: { id: lo.inspiration, name: INSPIRATIONS[lo.inspiration]?.name ?? lo.inspiration, period: INSPIRATIONS[lo.inspiration]?.period ?? '' },
-    weapon: { id: w.id, name: vanity?.weapon?.name ?? w.name, base: w.name, class: classLabel(w.id), hands: w.hands, reach: +(w.reachArm + w.length).toFixed(2), takesShield: w.hands === 1, stamina: staminaCost(match, side), skin: sk.weapon ?? null, range: weaponRange(w.id).cls },
+    weapon: { id: w.id, name: forgedName(lo, vanity?.weapon?.name ?? w.name), base: w.name, blade: lo.blade ?? 'steel', element: lo.element ?? 'none', burning: !!snap.burning, chilled: !!snap.chilled, class: classLabel(w.id), hands: w.hands, reach: +(w.reachArm + w.length).toFixed(2), takesShield: w.hands === 1, stamina: staminaCost(match, side), skin: sk.weapon ?? null, range: weaponRange(w.id).cls },
     shield: sh && sh.id !== 'none' ? { id: sh.id, name: vanity?.shield?.name ?? sh.name, class: shieldClass(sh.id), raised: +snap.shieldRaise.toFixed(2), condition: +((snap.shieldBroken ? 0 : snap.shieldCondition ?? 1).toFixed(2)), broken: !!snap.shieldBroken, skin: sk.shield ?? null } : null,
     health: { cur: r1(snap.vitality), max: 100 }, stamina: { cur: r1(snap.stamina), max: r1(snap.staminaMax) },
     balance: +snap.balance.toFixed(2), state: snap.state,

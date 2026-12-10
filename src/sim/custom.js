@@ -1,11 +1,11 @@
 // Matchups chosen in the menu (web/menu.html) or rolled by Auto mode, turned into a scenario the
 // Match/Series code already understands. Pure: no DOM, so tests and the server can use it too.
 //
-// A corner is { ai, personality, gear: { weapon?, shield?, armor?: { slot: material|null } } }; ai is a
+// A corner is { ai, personality, gear: { weapon?, shield?, blade?, element?, armor?: { slot: material|null } } }; ai is a
 // roster id (chatgpt, gemini, grok, claude, codex, ...) and names the fighter.
 // Any gear left out is the fighter's own pick (the fair default). Gear that is set is a TEST
 // PRESET: it is forced, recorded as forced in the picks, and labelled that way on screen.
-import { WEAPONS, SHIELDS } from './catalog.js';
+import { WEAPONS, SHIELDS, BLADES, ELEMENTS } from './catalog.js';
 import { PERSONALITIES } from '../agents/reactive.js';
 import { makeRng } from './rng.js';
 import { ROSTER, ROSTER_BY_ID, identityOf } from './roster.js';
@@ -15,7 +15,7 @@ import { ROSTER, ROSTER_BY_ID, identityOf } from './roster.js';
 // The fight engine (src/agents/reactive.js) pilots every fighter; the intro card says that.
 export const AI_IDS = ROSTER.map((r) => r.id);
 
-const GEAR_KEYS = ['weapon', 'shield', 'armor'];
+const GEAR_KEYS = ['weapon', 'shield', 'blade', 'element', 'armor'];
 const SLOTS = ['head', 'torso', 'legs'];
 
 // Clean one corner: unknown ids are dropped (the fighter picks instead), and the hand rule is applied
@@ -31,6 +31,8 @@ export function cleanCorner(c = {}, fallbackAi = 'claude') {
   if (WEAPONS[g.weapon]) gear.weapon = g.weapon;
   if (SHIELDS[g.shield]) gear.shield = g.shield;
   if (gear.weapon && WEAPONS[gear.weapon].hands === 2) gear.shield = 'none';
+  if (BLADES[g.blade]) gear.blade = g.blade;
+  if (ELEMENTS[g.element]) gear.element = g.element;
   if (g.armor && typeof g.armor === 'object') {
     const armor = {};
     for (const slot of SLOTS) if (slot in g.armor) armor[slot] = g.armor[slot] || null;

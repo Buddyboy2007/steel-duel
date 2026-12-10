@@ -94,7 +94,12 @@ A style is how the fight engine pilots a fighter: temperament (aggression, cauti
 - **Weapons:** one-handed unarmed, knuckles, dagger, hatchet, sword, axe, mace and spear; two-handed staff, longsword, greataxe, maul and halberd.
 - **Shields:** buckler, round, heater and tower. The tower shield covers knee to crown and is always up, so it never needs raising, but it is heavy and slow. Shield break is on by default: blocks wear the shield instead of stamina, and it can splinter.
 - **Armour materials** (head, torso, legs): leather, emerald, sapphire, iron, bronze, gold, ruby, diamond and netherite. Each trades protection, weight, stamina and durability. Durability is how slowly a piece wears; leather is the lowest, diamond second highest and netherite the highest.
-- **Blade materials:** a weapon is forged from the metal its fighter wears most (steel if none, since leather makes no blade). Each metal scales cut, pierce and blunt damage and armour bite. Obsidian is razor sharp but fragile and only goes on edged weapons; diamond is fragile too. The weapon's metal parts are drawn in that material.
+- **Blade materials:** a weapon is forged from the fighter's most-worn metal 60% of the time, otherwise from any metal (steel, iron, bronze, gold, emerald, sapphire, ruby, diamond, netherite; never leather). Each metal scales cut, pierce and blunt damage and armour bite. Obsidian is razor sharp but fragile and only goes on edged weapons; diamond is fragile too. The weapon's metal parts are drawn in that material.
+- **One-handed swords:** cutlass, horseman's sabre, falchion, rapier and short sword join the arming sword.
+- **Enchantments:** about 1 weapon in 8 is flaming (burns 1.2 health/s for 2.5 s) and 1 in 8 frost-bound (target moves at 80% and acts at 88% for 2 s). Custom corners can force one with `gear.element`.
+- **Armour soaks first:** a hit wears down the armour piece it lands on before any health goes. Leather soaks the least; netherite swallows everything, even the blow that breaks it.
+- **Hitboxes:** bodies collide limb against limb (capsules for arms, legs, torso and head), plus the shield and weapon. There is no ground circle. Press D to see the colliders.
+- **Combat effects (web/fx.js, view only):** slash trails in the blade's metal or enchantment colour, hit flashes and cut marks (sparks when armour held), shockwave rings on blocks, a star on parries, and clash bursts when blades meet.
 - **Arenas:** the painted ring is only on Dust Coliseum.
 
 ## Sound (web/sound.js)

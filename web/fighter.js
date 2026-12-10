@@ -24,6 +24,12 @@ export const MATERIAL_LOOK = {
 
 const Y = new THREE.Vector3(0, 1, 0);
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
+// enchantment looks: weapon glow, its motes, and the status tint a struck fighter carries
+const ELEMENT_LOOK = {
+  fire:  { glow: '#ff5a10', mote: '#ffb347', size: 0.035, base: 0.55, pulse: 0.5, rate: 11, rise: true },
+  frost: { glow: '#7fd4ff', mote: '#e8f8ff', size: 0.028, base: 0.45, pulse: 0.25, rate: 2.4, rise: false },
+};
+const STATUS_BURN = new THREE.Color('#ff5a10'), STATUS_CHILL = new THREE.Color('#6fc8ff');
 const cyl = new THREE.CylinderGeometry(1, 1, 1, 12), taper = new THREE.CylinderGeometry(1, 0.78, 1, 12), sph = new THREE.SphereGeometry(1, 16, 12), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 10);
 // Shaped body parts: unit-height lathes (y -0.5..0.5, widest radius normalised to 1) so the pose's
 // place()/scale calls work exactly as they did for the tapers, but with muscle, waist and joint shapes
@@ -122,15 +128,13 @@ export class FighterView {
       add(upperArmG, this.mats.cloth, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); add(sph, this.mats.skin, `hand${s}`); add(sph, this.mats.cloth, `shoulder${s}`);
       add(thighG, this.mats.trouser, `thigh${s}`); add(calfG, this.mats.trouser, `shin${s}`); add(box, this.mats.boot, `foot${s}`); add(sph, this.mats.trouser, `knee${s}`);
     }
-    // no chest tabard: the flat plane stuck out of the torso, so the team colour and flag live on the sash, ring and name tag
+    // no chest tabard: the flat plane stuck out of the torso, so the team colour and flag live on the sash and name tag
     // hair/cap when the head is bare
     this.hair = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), this.mats.hair); this.hair.castShadow = true; this.g.add(this.hair);
     this.buildHair(anc, `${name ?? side}|${loadout.weapon}|${loadout.ancestry}|${loadout.inspiration}`);
-    this.buildFace(anc); this.buildArmor(loadout, ins); this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel');
+    this.buildFace(anc); this.buildArmor(loadout, ins); this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel', loadout.element ?? 'none');
     this.buildShield(SHIELDS[loadout.shield ?? 'none'], ins);
-    // team ring on the sand and a name tag
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), new THREE.MeshBasicMaterial({ color: team, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; this.ring = ring; this.g.add(ring);
+    // a name tag; no ring on the sand: bodies collide limb against limb, so a circle round the feet would lie
     const lab = kind === 'model' ? 'MODEL' : kind === 'fallback' ? `FALLBACK for ${fallbackFor ?? '?'}` : identity ? identity.maker : '';
     this.label = labelSprite(name, lab, team, identity?.flag); this.g.add(this.label);
     this.world = new THREE.Group(); // parent for tail etc. in world space
@@ -302,15 +306,42 @@ export class FighterView {
     }
     return this.bladeMats[id];
   }
-  buildWeapon(w, blade = 'steel') {
+  buildWeapon(w, blade = 'steel', element = 'none') {
     const grp = new THREE.Group(), M = this.mats, tot = w.butt + w.length;
-    const B = blade === 'steel' || !blade ? M.steel : this.bladeMat(blade);   // every metal part of the weapon takes the blade material
+    let B = blade === 'steel' || !blade ? M.steel : this.bladeMat(blade);   // every metal part of the weapon takes the blade material
+    const EL = ELEMENT_LOOK[element];
+    if (EL && w.look !== 'fist') { B = B.clone(); B.emissive = new THREE.Color(EL.glow); B.emissiveIntensity = EL.base; this.elemMat = B; this.elemLook = EL; }
     const bk = w.gripSpan ? -(w.gripSpan + 0.1) : -0.09;           // back of the handle, in the a-based frame shifted by butt below
     const mk = (geo, m, p, s, r) => { const o = new THREE.Mesh(geo, m); o.position.set(...p); o.scale.set(...s); if (r) o.rotation.set(...r); o.castShadow = true; grp.add(o); return o; };
     const yG = w.butt;                                              // grip sits `butt` above the a end
     const haft = (y0, y1, r = 0.017, m = M.wood) => mk(cyl, m, [0, (y0 + y1) / 2, 0], [r, y1 - y0, r]);
     switch (w.look) {
-      case 'fist': mk(sph, M.skin, [0, yG, 0.03], [0.058, 0.058, 0.058]); mk(box, M.trim, [0, yG - 0.02, 0.02], [0.115, 0.03, 0.07]); break;
+      case 'fist': mk(sph, M.skin, [0, yG, 0.03], [0.058, 0.058, 0.058]); mk(box, blade === 'steel' ? M.trim : B, [0, yG - 0.02, 0.02], [0.115, 0.03, 0.07]); break;
+      case 'curved': case 'falchion': {
+        // a single-edged blade that sweeps back: cutlass and sabre are slim, the falchion widens toward a clipped point
+        const y0 = yG + 0.16, L = tot - y0, fal = w.look === 'falchion', sab = w.id === 'sabre';
+        const wB = fal ? 0.035 : 0.026, wT = fal ? 0.062 : 0.02, bow = sab ? 0.07 : fal ? 0.03 : 0.055;
+        const sh = new THREE.Shape(), N = 10, edge = [], back = [];
+        for (let i = 0; i <= N; i++) { const t = i / N, x = bow * t * t, wd = wB + (wT - wB) * t; edge.push([x + wd * (1 - 0.15 * t), t * L]); back.push([x - wd * 0.6, t * L]); }
+        sh.moveTo(...back[0]); for (const p of edge) sh.lineTo(...p);
+        sh.lineTo(bow + (fal ? -0.03 : -0.012), L + (fal ? 0.02 : 0.06));
+        for (let i = N; i >= 0; i--) sh.lineTo(...back[i]);
+        const g = new THREE.ExtrudeGeometry(sh, { depth: 0.01, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 1 }); g.translate(0, 0, -0.005);
+        const bl = new THREE.Mesh(g, B); bl.position.set(0, y0, 0); bl.castShadow = true; grp.add(bl);
+        haft(yG + bk, y0, 0.016, M.grip); mk(sph, B, [0, yG + bk, 0], [0.026, 0.026, 0.026]);
+        mk(box, B, [0, y0, 0], [0.13, 0.022, 0.03]);
+        if (w.id === 'cutlass') { const hilt = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.008, 6, 14, Math.PI), B); hilt.position.set(0.0, yG + 0.04, 0); hilt.rotation.z = -Math.PI / 2; hilt.scale.set(1, 1.6, 1); grp.add(hilt); }
+        if (sab) { const kn = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.006, 6, 12, Math.PI), B); kn.position.set(-0.035, yG + 0.03, 0); kn.rotation.z = Math.PI / 2; kn.scale.set(1, 1.8, 1); grp.add(kn); }
+        break; }
+      case 'rapier': {
+        // a long narrow thrusting blade, a cup guard and swept quillons
+        const y0 = yG + 0.14;
+        haft(yG + bk, y0, 0.014, M.grip); mk(sph, B, [0, yG + bk, 0], [0.028, 0.03, 0.028]);
+        mk(box, B, [0, y0 + (tot - y0) / 2, 0], [0.018, tot - y0, 0.008]); mk(cone, B, [0, tot + 0.02, 0], [0.009, 0.04, 0.004]);
+        const cup = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), B); cup.position.set(0, y0 + 0.012, 0); cup.rotation.x = Math.PI; cup.castShadow = true; grp.add(cup);
+        mk(cyl, B, [0, y0 + 0.02, 0], [0.006, 0.24, 0.006], [0, 0, Math.PI / 2]);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.005, 6, 14, Math.PI * 1.2), B); ring.position.set(0, yG + 0.06, 0); ring.rotation.y = Math.PI / 2; grp.add(ring);
+        break; }
       case 'blade': { haft(yG + bk, yG + 0.16, 0.016, M.grip); mk(sph, B, [0, yG + bk, 0], [0.026, 0.026, 0.026]); mk(box, B, [0, yG + 0.16, 0], [w.hands === 2 ? 0.26 : 0.2, 0.026, 0.03]); mk(box, B, [0, yG + 0.16 + (tot - yG - 0.16) / 2, 0], [0.05, tot - yG - 0.16, 0.012]); mk(cone, B, [0, tot + 0.015, 0], [0.025, 0.05, 0.007]); break; }
       case 'axe': {
         const big = w.hands === 2;
@@ -342,13 +373,23 @@ export class FighterView {
         break; }
       default: haft(0, tot);
     }
+    if (EL && w.look !== 'fist') {
+      // embers or frost motes ride the striking end of the weapon
+      const n = 26, y0 = ['blade', 'curved', 'falchion', 'rapier'].includes(w.look) ? yG + 0.18 : Math.max(yG, tot - 0.35);
+      const pos = new Float32Array(n * 3), seed = new Float32Array(n);
+      for (let i = 0; i < n; i++) seed[i] = Math.random();
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pm = new THREE.PointsMaterial({ color: EL.mote, size: EL.size, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+      this.motes = new THREE.Points(geo, pm); this.motes.frustumCulled = false; grp.add(this.motes);
+      this.moteSpan = [y0, tot]; this.moteSeed = seed;
+    }
     this.weaponGrp = grp; this.g.add(grp);
   }
 
   buildShield(sh, ins) {
     if (!sh || sh.radius === 0) { this.shieldGrp = null; return; }
     const R = sh.radius, grp = new THREE.Group();
-    const faceMat = sh.look === 'tower' ? null : new THREE.MeshStandardMaterial({ map: shieldTexture(ins.id, sh.id === 'heater' ? 'heater' : 'round'), roughness: 0.8 });
+    const faceMat = new THREE.MeshStandardMaterial({ map: shieldTexture(ins.id, sh.look === 'tower' || sh.id === 'heater' ? 'heater' : 'round'), roughness: 0.8 });
     const rimMat = this.mats.steel;
     let body;
     if (sh.look === 'tower') {
@@ -360,8 +401,9 @@ export class FighterView {
       s.moveTo(-W + c, lo); s.lineTo(W - c, lo); s.quadraticCurveTo(W, lo, W, lo + c); s.lineTo(W, hi - c); s.quadraticCurveTo(W, hi, W - c, hi);
       s.lineTo(-W + c, hi); s.quadraticCurveTo(-W, hi, -W, hi - c); s.lineTo(-W, lo + c); s.quadraticCurveTo(-W, lo, -W + c, lo); s.closePath();
       const g = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1 });
-      const iron = new THREE.MeshStandardMaterial({ color: '#8d949b', metalness: 0.75, roughness: 0.42 });
-      body = new THREE.Mesh(g, [iron, rimMat]); body.position.set(0, mid, -0.025);
+      // the face carries the fighter's colours like the other shields; the iron shows on the reinforced edges
+      const t = faceMat.map; t.repeat.set(1 / (2 * W), 1 / (hi - lo)); t.offset.set(0.5, -lo / (hi - lo)); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      body = new THREE.Mesh(g, [faceMat, rimMat]); body.position.set(0, mid, -0.025);
     } else if (sh.look === 'heater') {
       const s = new THREE.Shape(); s.moveTo(-R, R * 0.85); s.lineTo(R, R * 0.85); s.lineTo(R, 0); s.quadraticCurveTo(R * 0.9, -R * 0.95, 0, -R * 1.25); s.quadraticCurveTo(-R * 0.9, -R * 0.95, -R, 0); s.lineTo(-R, R * 0.85);
       const g = new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: true, bevelSize: 0.01, bevelThickness: 0.01, bevelSegments: 1 });
@@ -503,10 +545,27 @@ export class FighterView {
     // hit flash decays
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
     const k = this.flashT > 0 ? this.flashT / (this.flashDur || 0.2) : 0;
-    for (const m of [this.mats.skin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) { if (m.emissive) m.emissive.copy(this.flashColor).multiplyScalar(k * 0.9); }
-    const at = pose.at ?? snap.pos;
-    this.ring.position.set(at[0], 0.012, at[2]);
-    this.ring.material.opacity = fallen ? 0.3 : 0.8;
+    // a burning fighter flickers orange, a chilled one glows a cold blue, under any hit flash
+    const st = snap.burning ? STATUS_BURN : snap.chilled ? STATUS_CHILL : null;
+    const sk = st ? (snap.burning ? 0.22 + 0.16 * Math.sin(time * 23) * Math.sin(time * 7.3) : 0.2) : 0;
+    for (const m of [this.mats.skin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) {
+      if (!m.emissive) continue;
+      m.emissive.copy(this.flashColor).multiplyScalar(k * 0.9);
+      if (st) m.emissive.r += st.r * sk, m.emissive.g += st.g * sk, m.emissive.b += st.b * sk;
+    }
+    // the enchanted weapon pulses and its motes drift
+    if (this.elemMat) this.elemMat.emissiveIntensity = this.elemLook.base + this.elemLook.pulse * (0.5 + 0.5 * Math.sin(time * this.elemLook.rate));
+    if (this.motes) {
+      const a = this.motes.geometry.attributes.position, [y0, y1] = this.moteSpan, fire = this.elemLook.rise;
+      for (let i = 0; i < this.moteSeed.length; i++) {
+        const s = this.moteSeed[i], ph = (time * (fire ? 0.9 : 0.25) + s * 7.3) % 1;
+        const y = y0 + (y1 - y0) * ((s * 3.7) % 1) + (fire ? ph * 0.12 : 0);
+        const sw = fire ? 0.03 + ph * 0.05 : 0.045;
+        a.setXYZ(i, Math.sin(s * 40 + time * (fire ? 6 : 1.3)) * sw, y, Math.cos(s * 31 + time * (fire ? 5 : 1.1)) * sw * 0.8);
+      }
+      a.needsUpdate = true;
+      this.motes.material.opacity = fire ? 0.95 - 0.4 * Math.abs(Math.sin(time * 9)) : 0.75;
+    }
   }
 
   dispose() { this.g.removeFromParent(); }

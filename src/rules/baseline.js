@@ -2,7 +2,7 @@
 // expected to replace this file's numbers (or the whole file) with the real
 // armor / stamina / stagger / durability design. Engine code only uses the contract.
 import { RULES_API_VERSION } from './contract.js';
-import { WEAPONS, SHIELDS } from '../sim/catalog.js';
+import { WEAPONS, SHIELDS, ARMOR_POINTS } from '../sim/catalog.js';
 
 const SLOTS = ['head', 'torso', 'legs'];
 // Share of the body each slot covers: drives how much a slot's weight matters.
@@ -17,8 +17,9 @@ const ZONE_SLOT = { head: ['head', 1], torso: ['torso', 1], arms: ['torso', 0.55
 //  gold      soft and very heavy: poor protection and dents fast, but its mass gives poise
 //  ruby      better than iron and it hits harder (power), but it is exhausting: every action costs more (exertion)
 //  diamond   superb vs cut/pierce, brittle vs blunt (cracks fast), costs stamina to wear
-//  netherite extreme: while a netherite piece holds, blows to the area it covers are shrugged off and
-//            take no health at all (ward); they only wear the piece. Tanky, and incredibly slow.
+//  every piece tanks: while it holds, blows to the area it covers take no health, they wear the piece
+//            (soakIntoArmor). Leather has the fewest points and loses them fastest.
+//  netherite extreme: also swallows the blow that breaks it, and blows barely stagger (ward). Tanky, and incredibly slow.
 //  stamina / power / exertion are per full set; a piece adds its body share of them.
 const MATERIALS = {
   leather:   { name: 'Leather',   color: '#7a4f2c', cost: 1, protect: { cut: 0.25, blunt: 0.20, pierce: 0.15 }, mass: 3,  move: 0.00, regen: 0.00, poise: 0.00, durability: 0.35, brittle: 1.0 },
@@ -64,6 +65,19 @@ function protectionAt(view, zone, damageType) {
   const cond = view.armorCondition?.[slot] ?? 1;
   // a piece at 0 is broken and protects nothing until the next round; before that it fades with wear
   return { slot, prot: cond <= 0 ? 0 : (m.protect[damageType] ?? 0) * cover * (0.3 + 0.7 * cond), mat: m, cond };
+}
+
+// Armour tanks every blow before health drains. A blow chews points from the piece; better metal loses fewer
+// points to the same blow (protect), so leather goes fastest and netherite slowest. Only when the piece breaks does
+// the share of the blow it could not hold go through, except netherite, which swallows the blow that breaks it.
+const SOAK = 14;   // points lost per point of blow, before protection
+function soakIntoArmor(slot, mat, cond, dmg, damageType, armorBite = 0) {
+  const pts = (ARMOR_POINTS[slot] ?? 300) * mat.durability;
+  const prot = (mat.protect[damageType] ?? 0) * (1 - armorBite * 0.4);
+  const chew = dmg * SOAK * (1 - prot * 0.6) * (damageType === 'blunt' ? mat.brittle : 1);
+  const wear = chew / pts;
+  if (wear <= cond || mat.ward) return { wear: Math.min(wear, cond), through: 0 };
+  return { wear: cond, through: dmg * (wear - cond) / wear };
 }
 
 const rules = {
@@ -176,26 +190,24 @@ const rules = {
         if (w.blade === 'obsidian') out.attackerStagger += 0.25;   // fragile edge: a blocked obsidian blade chips and jars the wielder
         return out;
       }
-      const { slot, prot, mat, cond } = protectionAt(d, im.zone, im.damageType);
-      const eff = prot * (1 - w.armorBite * 0.4);
+      const { slot, mat, cond } = protectionAt(d, im.zone, im.damageType);
       const base = 15 * (w.damage[im.damageType] ?? 0.3) * speedF * heft * (im.counter ? 1.25 : 1) * (1 + (im.attacker?.profile?._power ?? 0));
-      out.vitalityDamage = base * ZONE_MULT[im.zone] * (1 - eff);
-      if (mat) out.armorWear[slot] = (base / 100) * (im.damageType === 'blunt' ? 1.3 * mat.brittle : 1) * (0.6 + w.armorBite) / mat.durability;
+      out.vitalityDamage = base * ZONE_MULT[im.zone];
       let warded = false;
-      if (mat?.ward && cond > 0) {
-        // netherite holds: the blow is shrugged off and only wears the piece. If this blow breaks it, the share
-        // of the blow the piece could not soak goes through; arms are only partly under the torso piece.
-        const wear = out.armorWear[slot], through = wear > cond ? (wear - cond) / wear : 0;
-        const cover = ZONE_SLOT[im.zone]?.[1] ?? 1;
-        out.vitalityDamage *= Math.max(through, 1 - cover);
-        warded = out.vitalityDamage === 0 || through === 0;
+      if (mat && cond > 0) {
+        // armour tanks first: while a piece holds, the blow goes into its points, not the body
+        const soak = soakIntoArmor(slot, mat, cond, out.vitalityDamage, im.damageType, w.armorBite);
+        out.armorWear[slot] = soak.wear;
+        const cover = ZONE_SLOT[im.zone]?.[1] ?? 1;   // arms are only partly under the torso piece
+        out.vitalityDamage = out.vitalityDamage * (1 - cover) + soak.through * cover;
+        warded = soak.through === 0;
       }
       out.defenderStagger = Math.max(0.08, 0.2 + out.vitalityDamage * 0.01 + (im.zone === 'head' ? 0.15 : 0) - poise * 0.3);
       out.defenderStamina = 3 + w.mass * 2;
       out.knockback = 0.3 + w.mass * 0.25;
       out.knockdown = (im.zone === 'head' && im.damageType === 'blunt' && out.vitalityDamage > 20) || (exhausted && out.vitalityDamage > 12);
-      out.note = `${im.damageType} to ${im.zone}${mat ? ` (${mat.name})` : ''}`;
-      if (warded) { out.defenderStagger *= 0.35; out.knockback *= 0.5; out.knockdown = false; out.note = `${im.damageType} to ${im.zone} shrugged off (${mat.name})`; }
+      out.note = `${im.damageType} to ${im.zone}${mat ? ` (${mat.name}${warded ? ' held' : ''})` : ''}`;
+      if (warded && mat.ward) { out.defenderStagger *= 0.35; out.knockback *= 0.5; out.knockdown = false; out.note = `${im.damageType} to ${im.zone} shrugged off (${mat.name})`; }
       return out;
     }
     const shielded = im.blockedBy === 'shield';
@@ -213,9 +225,12 @@ const rules = {
       : { vitalityDamage: 4, defenderStamina: 16, defenderStagger: 0.5 - poise * 0.3, knockback: 2.8, note: 'shield bash' });
     if (im.kind === 'throw') Object.assign(out, { vitalityDamage: 8, defenderStamina: 15, knockdown: true, note: 'thrown' });
     if (im.kind === 'wall') Object.assign(out, { vitalityDamage: 2, defenderStamina: 6, defenderStagger: 0.3, note: 'slammed into fence' });
+    // kicks, punches, bashes and throws land on the torso piece first too
     const tp = protectionAt(d, 'torso', 'blunt');
-    if (tp.mat?.ward && tp.cond > 0 && out.vitalityDamage > 0 && im.kind !== 'wall') {
-      out.armorWear.torso = out.vitalityDamage / 100 / tp.mat.durability; out.vitalityDamage = 0; out.note += ' (shrugged off)';
+    if (tp.mat && tp.cond > 0 && out.vitalityDamage > 0 && im.kind !== 'wall') {
+      const soak = soakIntoArmor('torso', tp.mat, tp.cond, out.vitalityDamage, 'blunt', 0);
+      out.armorWear.torso = soak.wear; out.vitalityDamage = soak.through;
+      if (soak.through === 0) out.note += ` (${tp.mat.name} held)`;
     }
     out.defenderStagger = Math.max(0, out.defenderStagger);
     return out;

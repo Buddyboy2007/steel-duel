@@ -42,6 +42,12 @@ export const WEAPONS = {
   longsword: { id: 'longsword', name: 'Longsword', category: 'sword',      hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.16, butt: 0,    mass: 1.6, windup: 0.36, recovery: 0.34, swingSpeed: 11,  damage: { cut: 1.25, pierce: 1.2, blunt: 0.3 }, armorBite: 0.35, cost: 3, look: 'blade' },
   greataxe:  { id: 'greataxe',  name: 'Dane axe', category: 'axe',       hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 2.6, windup: 0.48, recovery: 0.46, swingSpeed: 9,   damage: { cut: 1.6, blunt: 0.5 }, armorBite: 0.7, cost: 3, look: 'axe' },
   maul:      { id: 'maul',      name: 'War maul', category: 'mace',       hands: 2, length: 1.05, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 3.4, windup: 0.52, recovery: 0.50, swingSpeed: 8,   damage: { blunt: 1.7 }, armorBite: 1.0, cost: 3, look: 'mace' },
+  // more one-handed swords: curved cutters, a broad chopper, a long thruster and a short stabber
+  cutlass:   { id: 'cutlass',   name: 'Cutlass', category: 'sword',        hands: 1, length: 0.74, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.1, windup: 0.27, recovery: 0.28, swingSpeed: 12.5, damage: { cut: 1.1, pierce: 0.55, blunt: 0.25 }, armorBite: 0.2, cost: 2, look: 'curved' },
+  sabre:     { id: 'sabre',     name: 'Horseman\'s sabre', category: 'sword', hands: 1, length: 0.88, reachArm: 0.45, gripSpan: 0, butt: 0,    mass: 1.0, windup: 0.27, recovery: 0.27, swingSpeed: 13,  damage: { cut: 1.05, pierce: 0.75, blunt: 0.2 }, armorBite: 0.18, cost: 2, look: 'curved' },
+  falchion:  { id: 'falchion',  name: 'Falchion', category: 'sword',       hands: 1, length: 0.80, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.4, windup: 0.32, recovery: 0.32, swingSpeed: 11.5, damage: { cut: 1.2, pierce: 0.4, blunt: 0.4 }, armorBite: 0.3, cost: 2, look: 'falchion' },
+  rapier:    { id: 'rapier',    name: 'Rapier', category: 'sword',         hands: 1, length: 1.02, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.0, windup: 0.25, recovery: 0.28, swingSpeed: 12.5, damage: { pierce: 1.2, cut: 0.45, blunt: 0.15 }, armorBite: 0.22, cost: 2, look: 'rapier' },
+  gladius:   { id: 'gladius',   name: 'Short sword', category: 'sword',    hands: 1, length: 0.60, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.0, windup: 0.24, recovery: 0.26, swingSpeed: 13,  damage: { pierce: 1.1, cut: 0.85, blunt: 0.2 }, armorBite: 0.27, cost: 2, look: 'blade' },
   halberd:   { id: 'halberd',   name: 'Halberd', category: 'polearm',        hands: 2, length: 1.60, reachArm: 0.38, gripSpan: 0.50, butt: 0.30, mass: 3.0, windup: 0.44, recovery: 0.46, swingSpeed: 8.5, damage: { cut: 1.35, pierce: 1.2, blunt: 0.6 }, armorBite: 0.75, cost: 3, look: 'halberd' },
 };
 
@@ -53,6 +59,7 @@ export const STRIKE = {
   dagger: [0.2, 1], knuckles: [0, 1], unarmed: [0, 1], staff: [0.5, 1],
   hatchet: [0.72, 1], axe: [0.74, 1], greataxe: [0.76, 1], mace: [0.74, 1], maul: [0.78, 1],
   sword: [0.35, 1], longsword: [0.3, 1], spear: [0.82, 1], halberd: [0.7, 1],
+  cutlass: [0.35, 1], sabre: [0.35, 1], falchion: [0.45, 1], rapier: [0.4, 1], gladius: [0.3, 1],
 };
 for (const [id, z] of Object.entries(STRIKE)) WEAPONS[id].strike = z;
 
@@ -68,7 +75,7 @@ export function sweetReach(id) {
 //   long   (>= 1.0 m: spear, staff, longsword, greataxe, maul, halberd)
 //          cramped inside `crowded` (slow, only the haft lands) and cannot swing at all inside `jammed`:
 //          up close a long weapon has to kick, shove or bash its way back out to its range.
-// Distances are body centre to body centre (m); bodies never get closer than about 0.62.
+// Distances are body centre to body centre (m); bodies meet limb to limb, usually about 0.45-0.6 apart.
 export function weaponRange(id) {
   const w = WEAPONS[id] ?? WEAPONS.unarmed, sweet = sweetReach(w.id);
   const cls = w.length <= 0.55 ? 'short' : w.length >= 1.0 ? 'long' : 'medium';
@@ -119,6 +126,15 @@ export const BLADES = {
   diamond:  { id: 'diamond',  name: 'Diamond',   cut: 1.22, pierce: 1.22, blunt: 1,    bite: 0.12, fragile: true },
   netherite:{ id: 'netherite',name: 'Netherite', cut: 1.15, pierce: 1.15, blunt: 1.2,  bite: 0.2 },
 };
+// A weapon's enchantment: none, fire or frost, on top of its material. It never changes the hit itself (the rules
+// score that); a clean body hit leaves a status the sim runs: fire burns (health ticks away while it lasts),
+// frost chills (slower feet and slower swings). A fresh hit refreshes the timer; it does not stack.
+export const ELEMENTS = {
+  none:  { id: 'none',  name: 'Plain' },
+  fire:  { id: 'fire',  name: 'Flaming', status: 'burn',  dur: 2.5, burnPerSec: 1.2, glow: '#ff6a1a' },
+  frost: { id: 'frost', name: 'Frost',   status: 'chill', dur: 2.0, moveMul: 0.8, actionMul: 0.88, glow: '#8fdcff' },
+};
+
 export function bladeOf(weapon, blade) {
   const b = BLADES[blade ?? 'steel'];
   if (!weapon || !b || b.id === 'steel') return weapon;
@@ -182,6 +198,7 @@ export function armorMaxPoints(slot, material, desc) {
 export function validateLoadout(loadout, rules) {
   const errors = [];
   if (loadout?.blade && !BLADES[loadout.blade]) errors.push(`unknown blade "${loadout.blade}"`);
+  if (loadout?.element && !ELEMENTS[loadout.element]) errors.push(`unknown element "${loadout.element}" (${Object.keys(ELEMENTS).join(', ')})`);
   if (BLADES[loadout?.blade]?.edgedOnly && !(WEAPONS[loadout.weapon]?.damage?.cut || WEAPONS[loadout.weapon]?.damage?.pierce)) errors.push(`${loadout.blade} blades are for edged weapons only`);
   if (!ANCESTRIES[loadout?.ancestry]) errors.push(`unknown ancestry "${loadout?.ancestry}" (${Object.keys(ANCESTRIES).join(', ')})`);
   if (!INSPIRATIONS[loadout?.inspiration]) errors.push(`unknown inspiration "${loadout?.inspiration}" (${Object.keys(INSPIRATIONS).join(', ')})`);
@@ -208,14 +225,14 @@ export function normalizeLoadout(loadout, rules) {
   for (const slot of rules.armorSlots) armor[slot] = loadout?.armor?.[slot] ?? null;
   return {
     ancestry: loadout.ancestry ?? 'human', inspiration: loadout.inspiration ?? 'anglosaxon',
-    weapon: loadout.weapon, blade: loadout.blade ?? 'steel', shield: loadout.shield ?? 'none', armor,
+    weapon: loadout.weapon, blade: loadout.blade ?? 'steel', element: loadout.element ?? 'none', shield: loadout.shield ?? 'none', armor,
     stance: resolveStance(loadout.stance ?? null, { weapon: loadout.weapon, shield: loadout.shield ?? 'none' }),
   };
 }
 
 // The part of a loadout the rules may see: never the historical inspiration.
 export function rulesLoadout(loadout) {
-  const { inspiration, stance, ...rest } = loadout;   // stance shapes the pose, never the numbers
+  const { inspiration, stance, element, ...rest } = loadout;   // stance shapes the pose and element is a sim status, never the numbers
   return rest;
 }
 

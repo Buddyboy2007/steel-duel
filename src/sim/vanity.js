@@ -23,6 +23,11 @@ export const BUILTIN_VANITY = {
     longsword: [{ id: 'longsword.hand', name: 'Hand-and-a-half sword' }, { id: 'longsword.long', name: 'Long-grip blade' }],
     greataxe:  [{ id: 'greataxe.dane', name: 'Long-hafted axe' }, { id: 'greataxe.moon', name: 'Crescent greataxe' }],
     maul:      [{ id: 'maul.lead', name: 'Lead maul' }, { id: 'maul.oak', name: 'Oak war-hammer' }],
+    cutlass:   [{ id: 'cutlass.deck', name: 'Deck cutlass' }, { id: 'cutlass.basket', name: 'Basket-hilt cutlass' }],
+    sabre:     [{ id: 'sabre.light', name: 'Light sabre' }, { id: 'sabre.stirrup', name: 'Stirrup-hilt sabre' }],
+    falchion:  [{ id: 'falchion.cleaver', name: 'Cleaver falchion' }, { id: 'falchion.clipped', name: 'Clipped-point falchion' }],
+    rapier:    [{ id: 'rapier.cup', name: 'Cup-hilt rapier' }, { id: 'rapier.swept', name: 'Swept-hilt rapier' }],
+    gladius:   [{ id: 'gladius.leaf', name: 'Leaf-point short sword' }, { id: 'gladius.waist', name: 'Waisted short sword' }],
     halberd:   [{ id: 'halberd.hook', name: 'Hooked halberd' }, { id: 'halberd.glaive', name: 'Broad glaive' }, { id: 'halberd.bill', name: 'Hedging bill' }],
   },
   shield: {

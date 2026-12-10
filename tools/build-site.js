@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROSTER, DEFAULT_PICKS } from '../src/sim/roster.js';
 import { BUILDS } from '../src/sim/builds.js';
-import { WEAPONS, SHIELDS, INSPIRATIONS, ANCESTRIES, BLADES } from '../src/sim/catalog.js';
+import { WEAPONS, SHIELDS, INSPIRATIONS, ANCESTRIES, BLADES, ELEMENTS } from '../src/sim/catalog.js';
 import { STANCES } from '../src/sim/stances.js';
 import { PERSONALITIES } from '../src/agents/reactive.js';
 import { POTIONS } from '../src/sim/potions.js';
@@ -128,6 +128,7 @@ const wTable = Object.values(WEAPONS).filter((w) => w.id !== 'unarmed').map((w) 
 const sTable = Object.values(SHIELDS).filter((s) => s.id !== 'none').map((s) => `<tr><td>${esc(s.name)}</td><td>${s.radius} m</td><td>${s.mass} kg</td></tr>`).join('');
 const aTable = Object.entries(baseline.armorMaterials).map(([id, m]) => `<tr><td><i class="dot" style="background:${m.color}"></i>${esc(m.name)}</td><td>${m.cost}</td><td>${m.protect.cut}</td><td>${m.protect.pierce}</td><td>${m.protect.blunt}</td><td>${m.mass}</td></tr>`).join('');
 const bTable = Object.entries(BLADES).map(([id, b]) => `<tr><td>${cap(id)}</td><td>${b.cut ?? 1}</td><td>${b.pierce ?? 1}</td><td>${b.blunt ?? 1}</td><td>${b.fragile ? 'fragile' : ''}${b.edgedOnly ? ' edged only' : ''}</td></tr>`).join('');
+const eTable = Object.values(ELEMENTS).filter((e) => e.id !== 'none').map((e) => `<tr><td><i class="dot" style="background:${e.glow}"></i>${esc(e.name)}</td><td>${e.status === 'burn' ? `burns ${e.burnPerSec} health/s for ${e.dur} s` : `slows movement to ${Math.round(e.moveMul * 100)}% and actions to ${Math.round(e.actionMul * 100)}% for ${e.dur} s`}</td></tr>`).join('');
 const empires = Object.values(INSPIRATIONS).map((e) => `<article class="empire"><div class="pal">${e.palette.map((c) => `<i style="background:${c}"></i>`).join('')}</div><h4>${esc(e.name)}</h4><p class="dim">${esc(e.period)}</p><p>Helm: ${esc(e.helm)} · motif: ${esc(e.motif)}</p></article>`).join('');
 const ancestries = Object.values(ANCESTRIES).map((a) => `<li><b>${esc(a.name)}</b></li>`).join('');
 const potions = Object.values(POTIONS).map((p) => `<li><i class="dot" style="background:${p.color}"></i><b>${esc(p.name)}</b> <span class="dim">· ${esc(p.effect)}</span></li>`).join('');
@@ -234,6 +235,7 @@ code{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:5px;font-siz
 </div>
 <div class="cols" style="margin-top:16px">
 <div class="panel scroll"><h4>Armour</h4><p class="fine">Protection per damage type, and weight in kilograms.</p><table><thead><tr><th>Metal</th><th>Cost</th><th>Cut</th><th>Pierce</th><th>Blunt</th><th>kg</th></tr></thead><tbody>${aTable}</tbody></table></div>
+<div class="panel"><h4>Enchantments</h4><p class="fine">Some weapons are forged flaming or frost-bound. A clean hit sets the status on the target.</p><table><thead><tr><th>Element</th><th>On hit</th></tr></thead><tbody>${eTable}</tbody></table></div>
 <div class="panel scroll"><h4>Blade materials</h4><p class="fine">Weapons can be forged from any metal except leather. A multiplier on each damage type. Steel is the baseline.</p><table><thead><tr><th>Blade</th><th>Cut</th><th>Pierce</th><th>Blunt</th><th>Note</th></tr></thead><tbody>${bTable}</tbody></table></div>
 </div></section>
 

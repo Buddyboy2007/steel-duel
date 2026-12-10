@@ -10,6 +10,8 @@
 //   peaks:  distant landforms { n, r:[min,max], h:[min,max], w, color, cap (snow), glow (crater) }
 //   tiers / colonnade / wood / ground: the stand (7 tiers + colonnade by default; outdoor maps drop it to a low stand
 //           on open ground so the landscape shows); wood = [hue, sat] makes the wall and stand a timber palisade
+//   setting: 'bowl' (coliseum: wall, stands, 900 spectators) or an open edge: rocks, henge, fence, pit, stakes;
+//           onlookers = how many stand on the ground (or the quarry rim at height rim); torches = how many braziers
 //   motes:  floating particles { n, color, size, opacity, vy:[min,max], drift, top, fall }
 export const MAPS = {
   coliseum: {
@@ -23,6 +25,7 @@ export const MAPS = {
     crowd: { hue: [0.06, 0.06], sat: [0.18, 0.25], light: [0.14, 0.12] },
   },
   volcanic: {
+    setting: 'rocks', onlookers: 0, torches: 4,
     tiers: 3, colonnade: false, ground: '#2a2420',
     name: 'Ashen Caldera', blurb: 'Black basalt sand under a smouldering cone',
     floor: { base: '#3b3430', hue: [14, 16], sat: [8, 14], light: [14, 22], rake: ['20,14,12', '150,90,60'], paint: '196,150,112', cracks: '#a8461c' },
@@ -36,6 +39,7 @@ export const MAPS = {
     crowd: { hue: [0.02, 0.05], sat: [0.12, 0.2], light: [0.1, 0.1] },
   },
   arctic: {
+    setting: 'henge', onlookers: 40, torches: 4,
     tiers: 3, colonnade: false, ground: '#d4d8dc',
     name: 'Rimefast Hold', blurb: 'Packed snow in a frozen ring of grey stone',
     floor: { base: '#c9ccd0', hue: [205, 20], sat: [6, 12], light: [70, 22], rake: ['120,130,140', '250,252,255'], paint: '120,90,70' },
@@ -47,6 +51,7 @@ export const MAPS = {
     crowd: { hue: [0.55, 0.08], sat: [0.08, 0.15], light: [0.2, 0.16] },
   },
   plains: {
+    setting: 'fence', onlookers: 110, torches: 2,
     tiers: 2, colonnade: false, wood: [28, 30], ground: '#5f6a3a',
     name: 'Grassmere Ring', blurb: 'A trampled earth ring on open grassland',
     floor: { base: '#7a6a4c', hue: [38, 22], sat: [20, 18], light: [28, 26], rake: ['50,44,26', '170,160,110'], paint: '232,226,204', tufts: '#5d6b34' },
@@ -58,6 +63,7 @@ export const MAPS = {
     crowd: { hue: [0.08, 0.2], sat: [0.18, 0.25], light: [0.18, 0.14] },
   },
   mountains: {
+    setting: 'rocks', onlookers: 24, torches: 3,
     tiers: 3, colonnade: false, ground: '#5a5650',
     name: 'High Pass', blurb: 'A granite shelf between the peaks',
     floor: { base: '#6e6a64', hue: [30, 20], sat: [4, 8], light: [30, 30], rake: ['40,38,36', '190,186,180'], paint: '214,206,190', pebbles: true },
@@ -69,6 +75,7 @@ export const MAPS = {
     crowd: { hue: [0.05, 0.12], sat: [0.12, 0.18], light: [0.14, 0.12] },
   },
   desert: {
+    setting: 'pit', rim: 6, onlookers: 140, torches: 2,
     tiers: 4, colonnade: false, ground: '#b89a6c',
     name: 'Sunken Quarry', blurb: 'Pale sand in a cut sandstone pit, noon heat',
     floor: { base: '#c8ac7e', hue: [36, 8], sat: [34, 16], light: [56, 24], rake: ['120,90,50', '245,228,190'], paint: '120,70,40' },
@@ -80,6 +87,7 @@ export const MAPS = {
     crowd: { hue: [0.07, 0.06], sat: [0.2, 0.25], light: [0.2, 0.16] },
   },
   marsh: {
+    setting: 'stakes', onlookers: 30, torches: 4,
     tiers: 2, colonnade: false, wood: [40, 18], ground: '#3a3c28',
     name: 'Fenward Mire', blurb: 'Trodden mud and reed smoke in a grey drizzle',
     floor: { base: '#4a4232', hue: [40, 14], sat: [14, 14], light: [16, 18], rake: ['28,24,16', '120,112,84'], paint: '206,200,176', tufts: '#4a5228' },
