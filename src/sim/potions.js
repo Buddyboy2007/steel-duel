@@ -10,12 +10,12 @@
 export const POTIONS = {
   mending: {
     id: 'mending', name: 'Mending draught', effect: 'Health regen', color: '#b8483a',
-    blurb: 'Heals 22 health slowly over 25 s after drinking.',
+    blurb: 'Heals 22 health slowly over 25 s. Only drinkable at half health or less.',
     dur: 25, vitPerSec: 22 / 25,
   },
   surge: {
     id: 'surge', name: 'Bloodrush tonic', effect: 'Instant health', color: '#e0503c',
-    blurb: 'Heals 16 health the moment it is drunk.',
+    blurb: 'Heals 16 health the moment it is drunk. Only drinkable at half health or less.',
     dur: 0, vitNow: 16,
   },
   haste: {
@@ -30,11 +30,19 @@ export const POTIONS = {
   },
   temper: {
     id: 'temper', name: 'Smith\'s temper', effect: 'Armor regen', color: '#7d8a9a',
-    blurb: 'Every armor piece still holding together mends 3% a second for 25 s. Broken pieces stay broken.',
+    blurb: 'Every armor piece still holding together mends 3% a second for 25 s. Only drinkable once a piece is worn to half or less; broken pieces stay broken.',
     dur: 25, armorPerSec: 0.03,
   },
 };
 export const POTION_IDS = Object.keys(POTIONS);
+// Regen flasks are for when it is low (user spec): health ones at half health or less, the armor one once a
+// piece still holding is worn to half or less. Speed and stamina flasks can be drunk any time.
+export const LOW_HEALTH = 50, LOW_ARMOR = 0.5;
+export function canDrink(id, f) {
+  if (id === 'mending' || id === 'surge') return f.vitality <= LOW_HEALTH;
+  if (id === 'temper') return Object.values(f.armorCondition ?? {}).some((c) => c > 0 && c <= LOW_ARMOR);
+  return true;
+}
 export const DRINK_TIMINGS = [0.3, 0.55, 0.35];   // windup (uncork), active (drinking), recovery (flask away)
 
 export function potionCard(id) {

@@ -88,6 +88,8 @@ export class Ragdoll {
     }
     for (const k of Object.keys(this.p)) this.o[k] = addS(this.p[k], vel[k], -H);
     this.rest = LINKS.map(([a, b, k]) => [a, b, k, len(sub(this.p[a], this.p[b]))]);
+    // a body that went down hunched keeps its hunch: no minimum gap wider than the one it started with
+    this.apart = APART.map(([a, b, m]) => [a, b, Math.min(m, len(sub(this.p[a], this.p[b])))]);
     if (this.shieldBase) for (const j of ['elbowL', 'handL']) this.rest.push(['sh', j, 1, len(sub(this.p.sh, this.p[j]))]);
     this.clock = 0; this.steps = 0; this.t = 0; this.still = 0; this.asleep = false;
   }
@@ -159,7 +161,7 @@ export class Ragdoll {
     if (this.anchor && this.t > 0.4) { const pv = P.pelvis; pv[0] += (this.anchor.x - pv[0]) * 0.006; pv[2] += (this.anchor.z - pv[2]) * 0.006; }
     for (let it = 0; it < ITER; it++) {
       for (const [a, b, k, r] of this.rest) this.link(a, b, r, k, false);
-      for (const [a, b, m] of APART) this.link(a, b, m, 1, true);
+      for (const [a, b, m] of this.apart) this.link(a, b, m, 1, true);
       this.link('wa', 'wb', this.wLen, 1, false);
       if (this.grip != null) this.hold();
       this.knees();

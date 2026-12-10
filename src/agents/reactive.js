@@ -6,6 +6,7 @@ import { makeRng } from '../sim/rng.js';
 import { clamp } from '../sim/math.js';
 import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, RANGED, RANGED_MIN, weaponRange } from '../sim/catalog.js';
 import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
+import { canDrink } from '../sim/potions.js';
 
 // Fighting styles. The first six numbers are the temperament every style has; the rest are behaviour
 // levers, and a style that leaves one out gets the neutral value in STYLE_DEFAULTS (which is how the
@@ -400,19 +401,16 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   function potionMove(obs, d, stam) {
     const me = obs.me, opp = obs.opp, p = me.potion;
     if (!p || p.drunk || me.state !== 'idle') return null;
-    const armor = Object.values(me.armorCondition ?? {});
-    const want = {
-      surge: me.vitality < 55,
-      mending: me.vitality < 78,
+    const want = canDrink(p.id, me) && {
+      surge: true, mending: true, temper: true,   // regen flasks only unlock when low (canDrink), so drink as soon as they do
       haste: obs.t > 0.6,
       wind: stam < 0.45,
-      temper: armor.some((c) => c > 0 && c < 0.65),
     }[p.id];
     if (!want) return null;
     const oa = opp.action;
     const oppBusy = opp.state === 'down' || opp.state === 'stagger' || (oa && oa.phase === 'recovery' && oa.kind !== 'slip');
     const safe = me.rollOpen > 0 || (d > opp.reach + 0.7 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) || (oppBusy && d > 1.1);
-    const urgent = p.id === 'surge' || (p.id === 'mending' && me.vitality < 50);
+    const urgent = p.id === 'surge' || p.id === 'mending';
     if (safe) return { action: { kind: 'drink' }, intent: 'drink', reason: me.rollOpen > 0 ? 'rolled clear — quick swig' : `${p.id === 'haste' ? 'room to breathe' : 'needed now'} — uncork the flask` };
     if (urgent) return { move: [mem.strafe * 0.6, -1], intent: 'make space', reason: 'back off far enough to drink' };
     return null;

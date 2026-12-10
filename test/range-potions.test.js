@@ -55,6 +55,7 @@ test('the five potions, one flask, and what each one does', () => {
   const drink = (w) => { assert.equal(w.tryStart(w.red, { kind: 'drink' }), true); stepN(w, Math.ceil(1.3 / DT)); };   // uncork, drink, flask away
 
   const s = world(lo('sword'), lo('sword'), 5, { red: 'surge' });
+  assert.equal(s.tryStart(s.red, { kind: 'drink' }), false, 'health flasks wait for half health');
   s.red.vitality = 50; drink(s);
   assert.ok(s.red.vitality >= 50 + POTIONS.surge.vitNow - 0.5, `instant heal (${s.red.vitality})`);
   assert.equal(s.tryStart(s.red, { kind: 'drink' }), false, 'only one flask a round');
@@ -75,7 +76,8 @@ test('the five potions, one flask, and what each one does', () => {
   assert.ok(st.red.stamina > plain.red.stamina + 5, 'stamina comes back faster');
 
   const a = world(lo('sword', 'none', { head: 'iron', torso: 'iron' }), lo('sword'), 5, { red: 'temper' });
-  drink(a); a.red.armorCondition.head = 0.4; a.red.armorCondition.torso = 0; stepN(a, 300);
+  assert.equal(a.tryStart(a.red, { kind: 'drink' }), false, 'no mending fresh armor');
+  a.red.armorCondition.head = 0.4; a.red.armorCondition.torso = 0; drink(a); stepN(a, 300);
   assert.ok(a.red.armorCondition.head > 0.5, 'worn armor mends');
   assert.equal(a.red.armorCondition.torso, 0, 'a broken piece stays broken until the next round');
 });

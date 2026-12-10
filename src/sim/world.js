@@ -3,7 +3,7 @@
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
 import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, SPELL, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
-import { POTIONS, DRINK_TIMINGS } from './potions.js';
+import { POTIONS, DRINK_TIMINGS, canDrink } from './potions.js';
 import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { dirToWorld } from './math.js';
 import { sanitizeOutcome, sanitizeProfile } from '../rules/contract.js';
@@ -309,7 +309,7 @@ export class World {
       attack: true, feint: true, evade: true, slip: true, roll: true, kick: true, shove: true, grapple: true,
       counter: this.t <= f.counterUntil && f.loadout.shield !== 'tower',   // a tower is for turtling: no counter-strikes behind it
       bash: SHIELDS[f.loadout.shield].radius > 0 && !f.shieldBroken && f.shieldRaise >= 0.6,
-      drink: !!f.potion && !f.potion.drunk,
+      drink: !!f.potion && !f.potion.drunk && canDrink(f.potion.id, f),
       // the arm that held the shield is free: a one-hander can throw a jab with it
       punch: !!f.shieldBroken && offHandFree(weapon),
       // a shield OR a ranged weapon, never both: the ranged pick at long range; the spell only once a shield has broken, and rarely
@@ -413,9 +413,10 @@ export class World {
   }
 
   // ---- enchantments: a clean body hit (not the haft) from a flaming or frost weapon leaves a status ----------
-  elementHit(att, def, haft) {
+  elementHit(att, def, haft, o) {
     const e = ELEMENTS[att.loadout.element ?? 'none'];
     if (!e?.status || haft || def.state === 'dead') return;
+    if (e.status === 'burn' && !(o?.vitalityDamage > 0)) return;   // fire only takes hold once the blow reaches flesh: armour first
     const key = e.status === 'burn' ? 'burnUntil' : 'chillUntil';
     const fresh = !(this.t < (def[key] ?? -1));
     def[key] = round(this.t + e.dur, 1e6);
@@ -552,14 +553,15 @@ export class World {
     const { o } = this.impact(att, def, 'projectile', { projectile: r, zone, damageType, speed: len(p.vel), reflected: p.reflected > 0 });
     att.stats.hits = (att.stats.hits ?? 0) + 1;
     this.log('shot_hit', def, { shot: p.id, ranged: p.kind, zone, at: hp, attacker: att.id, damage: round(o.vitalityDamage, 10), reflected: p.reflected > 0, note: o.note }, `${att.id}'s ${p.reflected ? 'returned ' : ''}${r.name.toLowerCase()} shot hits ${def.id} in the ${zone}${o.note ? ` (${o.note})` : ''}`);
-    if (def.state !== 'dead') this.shotEffect(r, att, def, p);   // magic and heavy shots work through armour
+    if (def.state !== 'dead') this.shotEffect(r, att, def, p, o);   // magic and heavy shots work through armour
     return true;
   }
 
   // what a clean hit does on top of the damage
-  shotEffect(r, att, def, p) {
+  shotEffect(r, att, def, p, o) {
     const t = this.t;
-    if (r.effect === 'burn') { const fresh = !(t < (def.burnUntil ?? -1)); def.burnUntil = round(t + ELEMENTS.fire.dur, 1e6); if (fresh) this.log('burn', def, { by: att.id, dur: ELEMENTS.fire.dur }, `${def.id} catches fire`); }
+    if (r.effect === 'burn' && !(o?.vitalityDamage > 0)) { /* armour held: the flames never reach the body */ }
+    else if (r.effect === 'burn') { const fresh = !(t < (def.burnUntil ?? -1)); def.burnUntil = round(t + ELEMENTS.fire.dur, 1e6); if (fresh) this.log('burn', def, { by: att.id, dur: ELEMENTS.fire.dur }, `${def.id} catches fire`); }
     else if (r.effect === 'chill') { const fresh = !(t < (def.chillUntil ?? -1)); def.chillUntil = round(t + ELEMENTS.frost.dur * 1.5, 1e6); if (fresh) this.log('chill', def, { by: att.id, dur: ELEMENTS.frost.dur * 1.5 }, `${def.id} is chilled`); }
     else if (r.effect === 'shock') { def.shockUntil = round(t + 0.7, 1e6); def.stamina = Math.max(0, def.stamina - 15); this.enterStagger(def, 0.7, 'shocked'); }
     else if (r.effect === 'stagger') this.enterStagger(def, 0.55, 'crossbow bolt');
@@ -785,7 +787,7 @@ export class World {
         const res = { health: round(-o.vitalityDamage, 10), stamina: round(-o.defenderStamina, 10), stagger: round(o.defenderStagger, 100), shieldWear: round(o.shieldWear, 1000) };
         if (hitZone) {
           att.stats.hits++;
-          this.elementHit(att, def, haft);
+          this.elementHit(att, def, haft, o);
           if (haft) att.stats.haftHits++;
           this.log('hit', att, { target: def.id, zone: hitZone, style, height: a.height, damage: round(o.vitalityDamage, 10), speed: round(speed, 10), counter: a.kind === 'counter', haft, at: contactPoint, held: o.vitalityDamage === 0 && Object.values(o.armorWear ?? {}).some((x) => x > 0), element: att.loadout.element ?? 'none', ...res }, `${att.id} ${a.kind === 'counter' ? 'counters' : 'hits'} ${def.id}'s ${hitZone} with ${haft ? 'the haft (too close for the head)' : style.replace('_', ' ')} — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
         } else {

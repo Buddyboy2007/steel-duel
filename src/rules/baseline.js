@@ -203,8 +203,8 @@ const rules = {
         // armour tanks first: while a piece holds, the blow goes into its points, not the body
         const soak = soakIntoArmor(slot, mat, cond, out.vitalityDamage, im.damageType, w.armorBite);
         out.armorWear[slot] = soak.wear;
-        const cover = ZONE_SLOT[im.zone]?.[1] ?? 1;   // arms are only partly under the torso piece
-        out.vitalityDamage = out.vitalityDamage * (1 - cover) + soak.through * cover;
+        // armour must break before health takes anything (user spec): no share of the blow slips past a piece that holds
+        out.vitalityDamage = soak.through;
         warded = soak.through === 0;
       }
       out.defenderStagger = Math.max(0.08, 0.2 + out.vitalityDamage * 0.01 + (im.zone === 'head' ? 0.15 : 0) - poise * 0.3);
@@ -238,8 +238,7 @@ const rules = {
       if (mat && cond > 0) {
         const soak = soakIntoArmor(slot, mat, cond, out.vitalityDamage, im.damageType, r.id === 'revolver' ? 0.4 : r.id === 'crossbow' ? 0.25 : 0);
         out.armorWear[slot] = soak.wear;
-        const cover = ZONE_SLOT[im.zone]?.[1] ?? 1;
-        out.vitalityDamage = out.vitalityDamage * (1 - cover) + soak.through * cover;
+        out.vitalityDamage = soak.through;   // armour breaks before health takes anything
         warded = soak.through === 0;
       }
       out.defenderStagger = Math.max(0.05, 0.12 + r.mass * 0.25 + (im.zone === 'head' ? 0.12 : 0) - poise * 0.3);
