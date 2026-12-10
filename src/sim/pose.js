@@ -403,7 +403,7 @@ export function computePose(f) {
       const k = clamp(a.t / Math.max(a.dur, 1e-6), 0, 1);
       const ext = a.phase === 'windup' ? smooth(Math.min(1, k * 1.6)) : a.phase === 'active' ? 1 : 1 - smooth(k);
       handL = lerp(v(-0.22, 1.12, 0.28), v(-0.1, 1.36, 0.62), ext);
-    } else if (weapon.hands === 2) handL = add(wp.hand, scale(wp.dir, -(weapon.gripSpan || 0.16)));
+    } else if (weapon.hands === 2 && weapon.id !== 'unarmed') handL = add(wp.hand, scale(wp.dir, -(weapon.gripSpan || 0.16)));
     else if (sp) handL = add(sp.center, v(0.04, 0, -0.06));
     else if (f.shieldBroken && weapon.id !== 'unarmed' && weapon.id !== 'knuckles') handL = add(wp.hand, scale(wp.dir, -0.11));   // shield gone: both hands on the grip
     else handL = v(-0.22, 1.12, 0.28);
