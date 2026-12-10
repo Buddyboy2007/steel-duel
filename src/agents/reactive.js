@@ -3,7 +3,8 @@
 // actions. Its personality only weights the choices; everything it does is driven
 // by what the other fighter is doing. All randomness is seeded.
 import { makeRng } from '../sim/rng.js';
-import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, weaponRange } from '../sim/catalog.js';
+import { clamp } from '../sim/math.js';
+import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, RANGED, RANGED_MIN, weaponRange } from '../sim/catalog.js';
 import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
 
 // Fighting styles. The first six numbers are the temperament every style has; the rest are behaviour
@@ -23,11 +24,13 @@ import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
 //   press        when the opponent is near the fence: drive straight in and stop circling
 //   hitRun       seconds it backs out of reach after each of its own strikes
 //   rollBias     added to the appeal of rolling through an incoming strike (20 stamina, invulnerable)
+//   slipBias     added to the appeal of head movement: slipping or ducking a strike late, feet planted, then countering
+//   ranged       taste for the ranged weapon: how often it backs off to shoot once it has no shield
 //   closeRange / closeChance / close   when and how it uses kicks, shoves, grabs, bashes up close
 export const STYLE_DEFAULTS = {
   rangeBias: 0, initiative: 1, patience: 0, blockBias: 0, evadeBias: 0, stopBias: 0, feintWary: 1, punishReach: 0.1,
   recoverAt: 0.22, recoverUntil: 0.45, strafeKeep: 0.75, strafeTime: [0.8, 2.2], lineNoise: 0.08, highBias: 0,
-  thinkMul: 1, press: 0, hitRun: 0, rollBias: 0, closeRange: 1.0, closeChance: 0.55, close: {},
+  thinkMul: 1, press: 0, hitRun: 0, rollBias: 0, slipBias: 0, ranged: 0.35, closeRange: 1.0, closeChance: 0.55, close: {},
 };
 export const PERSONALITIES = {
   duelist:  { aggression: 0.55, caution: 0.5, feintRate: 0.35, grapple: 0.25, footwork: 0.65, armorTaste: 'balanced',
@@ -38,18 +41,18 @@ export const PERSONALITIES = {
     name: 'Fencer', blurb: 'Light on its feet. Feints often, waits for openings, travels light.' },
   counter:  { aggression: 0.35, caution: 0.75, feintRate: 0.15, grapple: 0.15, footwork: 0.6, armorTaste: 'balanced',
     name: 'Counterpuncher', blurb: 'Waits just outside their reach, rarely starts anything, and punishes every miss.',
-    rangeBias: 0.15, initiative: 0.35, patience: 0.15, blockBias: 0.25, stopBias: 0.35, feintWary: 1.6, punishReach: 0.4, thinkMul: 1.4,
+    rangeBias: 0.15, initiative: 0.35, patience: 0.15, blockBias: 0.25, stopBias: 0.35, slipBias: 0.45, ranged: 0.25, feintWary: 1.6, punishReach: 0.4, thinkMul: 1.4,
     weapons: ['sword', 'longsword', 'spear', 'mace'], shield: 'heater',
     stances: { hanging: 0.7, plow: 0.6, ox: 0.4, longpoint: 0.4, highfists: 0.5, wall: 0.3 } },
   berserker: { aggression: 0.95, caution: 0.1, feintRate: 0.05, grapple: 0.3, footwork: 0.3, armorTaste: 'balanced',
     name: 'Berserker', blurb: 'Never stops swinging. Crowds in, trades blows, and only breathes when it is spent.',
-    rangeBias: -0.2, initiative: 1.8, patience: -0.15, blockBias: -0.2, evadeBias: -0.15, rollBias: -0.2, stopBias: 0.5, feintWary: 0.3,
+    rangeBias: -0.2, initiative: 1.8, patience: -0.15, blockBias: -0.2, slipBias: -0.9, ranged: 0.05, evadeBias: -0.15, rollBias: -0.2, stopBias: 0.5, feintWary: 0.3,
     recoverAt: 0.14, recoverUntil: 0.35, thinkMul: 0.55, press: 0.8, highBias: 0.1, closeChance: 0.4, close: { shove: 0.2, kick: 0.1, step: -0.3 },
     weapons: ['axe', 'mace', 'hatchet', 'greataxe', 'falchion'], shield: 'round',
     stances: { roof: 0.8, tail: 0.6, brawler: 0.7, ox: 0.2 } },
   trickster: { aggression: 0.5, caution: 0.55, feintRate: 0.95, grapple: 0.2, footwork: 0.9, armorTaste: 'balanced',
     name: 'Trickster', blurb: 'Feints constantly, switches direction, and never throws the same line twice in a row.',
-    strafeKeep: 0.4, strafeTime: [0.35, 1.0], lineNoise: 0.18, feintWary: 1.2, rollBias: 0.25, thinkMul: 0.8, close: { kick: 0.3, step: 0.2 },
+    strafeKeep: 0.4, strafeTime: [0.35, 1.0], lineNoise: 0.18, feintWary: 1.2, rollBias: 0.25, slipBias: 0.05, ranged: 0.6, thinkMul: 0.8, close: { kick: 0.3, step: 0.2 },
     weapons: ['sword', 'hatchet', 'spear', 'longsword', 'cutlass', 'rapier'], shield: 'heater',
     stances: { gate: 0.7, hip: 0.6, ox: 0.4, plow: 0.4, hanging: 0.3 } },
   grappler: { aggression: 0.7, caution: 0.4, feintRate: 0.15, grapple: 1.0, footwork: 0.45, armorTaste: 'heavy',
@@ -59,12 +62,12 @@ export const PERSONALITIES = {
     stances: { brawler: 0.8, highfists: 0.7, hip: 0.4, plow: 0.3 } },
   sentinel: { aggression: 0.4, caution: 0.95, feintRate: 0.1, grapple: 0.2, footwork: 0.25, armorTaste: 'heavy',
     name: 'Sentinel', blurb: 'Shield up, slow steps forward. Blocks first, bashes the guard open, then strikes.',
-    initiative: 0.6, patience: 0.05, blockBias: 0.55, evadeBias: -0.35, rollBias: -0.5, recoverAt: 0.3, recoverUntil: 0.6, thinkMul: 1.2, closeChance: 0.7, close: { bash: 0.6, step: -0.3 },
+    initiative: 0.6, patience: 0.05, punishReach: -0.15, blockBias: 0.55, evadeBias: -0.35, rollBias: -0.5, slipBias: -0.5, recoverAt: 0.3, recoverUntil: 0.6, thinkMul: 1.2, closeChance: 0.7, close: { bash: 0.6, step: -0.3 },
     weapons: ['spear', 'sword', 'mace', 'axe'], shield: 'round',
     stances: { wall: 0.9, ox: 0.4, longpoint: 0.3 } },
   skirmisher: { aggression: 0.6, caution: 0.6, feintRate: 0.3, grapple: 0.05, footwork: 1.0, armorTaste: 'balanced',
     name: 'Skirmisher', blurb: 'Hit and run: darts in for one strike, then backs out of reach before the answer comes.',
-    initiative: 1.3, evadeBias: 0.1, rollBias: 0.35, hitRun: 1.0, strafeKeep: 0.6, close: { step: 0.7, kick: -0.2 },
+    initiative: 1.3, evadeBias: 0.1, rollBias: 0.35, slipBias: 0.15, ranged: 0.8, hitRun: 1.0, strafeKeep: 0.6, close: { step: 0.7, kick: -0.2 },
     weapons: ['spear', 'sword', 'hatchet', 'longsword', 'cutlass', 'sabre'], shield: 'heater',
     stances: { longpoint: 0.8, hip: 0.5, gate: 0.4, tail: 0.3 } },
 };
@@ -115,7 +118,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   const P = styleOf(personality);
   const rng = makeRng(seed);
   const stanceRng = makeRng((seed ^ 0x57a4ce) >>> 0);
-  const potionRng = makeRng((seed ^ 0x9071f) >>> 0);   // its own stream, so the flask pick never shifts the fight's dice
+  const potionRng = makeRng((seed ^ 0x9071f) >>> 0);
+  const shotRng = makeRng((seed ^ 0x5407) >>> 0);       // ranged choices draw here, so fights without shots keep their dice   // its own stream, so the flask pick never shifts the fight's dice
   const potionLog = [];                                // flasks picked in earlier rounds (survives reset)
   let mem;
 
@@ -132,6 +136,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       plan: null, planUntil: 0,
       nextThink: 0, strafe: rng.chance(0.5) ? 1 : -1, strafeUntil: 0,
       lastGuard: [0, 0], idleGuardHeld: 0,
+      kiteUntil: 0, nextKiteRoll: 0, nextShotAt: 0, handledShot: 0, shotPlan: null, dodgeDraw: null,
       readForFeint: false,
       retreatUntil: 0,
     };
@@ -197,7 +202,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     return c;
   }
 
-  function weaponTaste(weapon, line) {
+  function weaponTaste(weapon, line, obs) {
     const t = {
       sword: { thrust: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.05, horizontal_l: 0.0, overhead: 0.05 },
       longsword: { thrust: 0.2, diag_r: 0.15, diag_l: 0.15, horizontal_r: 0.05, horizontal_l: 0.05, overhead: 0.1 },
@@ -220,6 +225,10 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     if (weapon.damage.blunt > 1 && line.height === 'high') v += 0.12;
     if (line.height === 'low') v -= 0.05;
     if (line.height === 'high') v += P.highBias;
+    // size: a fighter well below the other's height finds the legs right in front of them (and the head out of reach)
+    const dh = (obs.opp.frame?.h ?? 1) - (obs.me.frame?.h ?? 1);
+    if (line.height === 'low') v += clamp(dh * 1.6, -0.15, 0.5);
+    if (line.height === 'high') v -= clamp(dh * 0.8, -0.1, 0.25);
     return v;
   }
 
@@ -229,7 +238,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       if (exclude && line.key === exclude) continue;
       const open = 1 - coverage(obs, line);
       const learned = lineStats(line.key);
-      const score = open * 0.6 + learned * 0.35 + weaponTaste(obs.me.weapon, line) + rng.range(-P.lineNoise, P.lineNoise);
+      const score = open * 0.6 + learned * 0.35 + weaponTaste(obs.me.weapon, line, obs) + rng.range(-P.lineNoise, P.lineNoise);
       scored.push([line, score]);
       if (score > bestScore) { bestScore = score; best = line; }
     }
@@ -355,7 +364,10 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     // about one fighter in four carries an enchanted weapon: flaming or frost
     const er = gearRng.next();
     const element = force.element ?? build?.element ?? (weapon === 'unarmed' ? 'none' : er < 0.13 ? 'fire' : er < 0.25 ? 'frost' : 'none');
-    return { ancestry, inspiration, weapon, blade, element, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+    // every fighter carries one ranged weapon, from its own stream so it never shifts the rest of the draw
+    const rangedRng = makeRng((seed ^ 0x5a7e) >>> 0);
+    const ranged = force.ranged ?? build?.ranged ?? RANGED_IDS[Math.floor(rangedRng.next() * RANGED_IDS.length)];
+    return { ancestry, inspiration, weapon, blade, element, ranged, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
   // One flask a round. Personality and gear tilt it; a little variety between rounds.
@@ -393,11 +405,68 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     }[p.id];
     if (!want) return null;
     const oa = opp.action;
-    const oppBusy = opp.state === 'down' || opp.state === 'stagger' || (oa && oa.phase === 'recovery');
+    const oppBusy = opp.state === 'down' || opp.state === 'stagger' || (oa && oa.phase === 'recovery' && oa.kind !== 'slip');
     const safe = me.rollOpen > 0 || (d > opp.reach + 0.7 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) || (oppBusy && d > 1.1);
     const urgent = p.id === 'surge' || (p.id === 'mending' && me.vitality < 50);
     if (safe) return { action: { kind: 'drink' }, intent: 'drink', reason: me.rollOpen > 0 ? 'rolled clear — quick swig' : `${p.id === 'haste' ? 'room to breathe' : 'needed now'} — uncork the flask` };
     if (urgent) return { move: [mem.strafe * 0.6, -1], intent: 'make space', reason: 'back off far enough to drink' };
+    return null;
+  }
+
+  // Ranged play. Returns null when there is nothing to do with shots this tick.
+  function rangedMove(obs, d, stam, handFree, oa) {
+    const me = obs.me, t = obs.t;
+    const inc = (obs.projectiles ?? []).filter((p) => p.eta != null).sort((a, b) => a.eta - b.eta)[0];
+    const drawing = oa?.kind === 'shoot' && oa.phase === 'windup';
+    const shielded = me.shield.radius > 0 && me.shieldRaise > 0.5;
+    if (drawing && shielded) return { move: [mem.strafe * 0.4, 1], intent: 'shot-shield', reason: 'shield up and walk into the shot' };
+    // Arrival time: in flight it is plain to see; while they draw, guess from the draw and the distance. Most shots
+    // cross the gap in a few tenths of a second, so the answer is chosen off the draw and then timed to the arrival.
+    let arrive = null, key = null, height = 1.3, kind = null;
+    if (inc && !shielded) { arrive = inc.eta; key = mem.shotPlan?.key ?? `s${inc.id}`; height = inc.pos[1]; kind = inc.kind; }
+    else if (drawing) {
+      const R = RANGED[obs.opp.loadout?.ranged] ?? RANGED.arrow;
+      // the draw's true length shows in its own progress (their speed scales it), not in the catalogue
+      const drawT = oa.progress > 0.05 ? oa.elapsed / oa.progress : R.windup;
+      // what I see of the draw is a reaction-time old
+      arrive = drawT * (1 - oa.progress) + Math.max(0, d - 0.3) / R.speed - (obs.perceptionDelay ?? 0); key = `d${Math.round((t - oa.elapsed) * 20)}`; kind = R.id;
+    }
+    if (arrive != null) {
+      if (!mem.shotPlan || mem.shotPlan.key !== key) {
+        const w = me.weapon, sp = me.profile.actionSpeedMul;
+        const windup = w.windup / sp, active = 2.95 / (w.swingSpeed * sp);
+        const swatAt = windup + active * 0.5, opts = [];
+        if (w.id !== 'unarmed' && arrive > swatAt) opts.push([{ act: { kind: 'attack', style: 'horizontal_r', height: height > 1.35 ? 'high' : 'mid' }, at: swatAt }, 0.65 + P.aggression * 0.5 + P.slipBias * 0.3, 'swat it back']);
+        opts.push([{ act: { kind: 'slip', dir: [mem.strafe, height > 1.35 ? 1 : 0] }, at: 0.14 }, 0.6 + P.slipBias + P.footwork * 0.3, 'slip the shot']);
+        opts.push([{ act: { kind: 'evade', dir: [mem.strafe, 0] }, at: 0.2 }, 0.55 + P.evadeBias + P.footwork * 0.5, 'sidestep the shot']);
+        if (stam > 0.35) opts.push([{ act: { kind: 'roll', dir: [mem.strafe, 0.3] }, at: 0.25 }, 0.6 + P.rollBias, 'roll under the shot']);
+        // a guard set just as it arrives turns it aside on the blade
+        if (w.id !== 'unarmed') opts.push([{ guard: [0.5, height > 1.2 ? 0.45 : 0.05], at: 0.16 }, 0.5 + P.blockBias + P.caution * 0.3, 'parry the shot']);
+        const [plan, why] = shotRng.weighted(opts.map(([o, u, why]) => [[o, why], Math.max(0.01, u) ** 3]));
+        mem.shotPlan = { key, ...plan, why, done: false };
+      }
+      const sp = mem.shotPlan;
+      const reason = `${sp.why} (${kind}, ${arrive.toFixed(2)}s out)`;
+      if (!sp.done && arrive <= sp.at + 0.05) {
+        if (sp.guard) return { guard: sp.guard, intent: 'shot-parry', reason };
+        sp.done = true;
+        return { action: sp.act, intent: `shot-${sp.act.kind}`, reason };
+      }
+      if (sp.guard && sp.done === false && arrive <= sp.at + 0.05) return { guard: sp.guard, intent: 'shot-parry', reason };
+      return { move: [mem.strafe * (sp.act?.kind === 'attack' ? 0 : 0.8), P.aggression * 0.7], guard: sp.guard && arrive < 0.4 ? sp.guard : undefined, intent: 'shot-wait', reason: `${reason} — waiting for it` };
+    }
+    // kiting: a quick back-step opens the gap faster than walking backwards ever could
+    if (handFree && t < mem.kiteUntil && d < RANGED_MIN && d > (obs.opp.reach ?? 1.5) + 0.4 && me.state === 'idle' && stam > 0.4 && shotRng.chance(0.08)) {
+      return { action: { kind: 'evade', dir: [mem.strafe * 0.3, -1] }, intent: 'kite', reason: 'back-step out to shooting range' };
+    }
+    // my own shot: long range, hand free, nothing better to do
+    if (handFree && d >= RANGED_MIN + 0.05 && t >= mem.nextShotAt && me.state === 'idle' && stam > 0.25 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) {
+      mem.nextShotAt = t + shotRng.range(0.4, 1.4) / (0.4 + P.ranged);
+      if (shotRng.chance(0.55 + P.ranged * 0.4)) {
+        const r = RANGED[me.loadout.ranged];
+        return { action: { kind: 'shoot' }, intent: 'shoot', reason: `${r?.name ?? 'shot'} from ${d.toFixed(1)} m` };
+      }
+    }
     return null;
   }
 
@@ -434,7 +503,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const oa = opp.action;
     const oppSwinging = oa && (oa.kind === 'attack' || oa.kind === 'counter');
     const oppAux = oa && (oa.kind === 'kick' || oa.kind === 'shove' || oa.kind === 'bash' || oa.kind === 'grapple');
-    const oppVulnerable = (oa && oa.phase === 'recovery') || opp.state === 'stagger' || opp.state === 'down';
+    const oppVulnerable = (oa && oa.phase === 'recovery' && oa.kind !== 'slip') || opp.state === 'stagger' || opp.state === 'down';
     const seqKey = oa ? `${oa.kind}:${oa.style}:${oa.height}:${Math.round((t - oa.elapsed) * 20)}` : null;
 
     // footwork defaults: hold my preferred range and circle
@@ -454,6 +523,13 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     if (R.cls === 'long') wantD = Math.max(wantD, R.crowded + 0.2);
     else if (OR.cls === 'long' && !retreating) wantD = Math.min(wantD, Math.max(0.66, OR.jammed - 0.05));
     else if (R.cls === 'short' && !retreating) wantD = Math.min(wantD, R.sweet - 0.08);
+    // ranged: with the off hand free, now and then back off past shooting range and use it
+    const handFree = (me.shield?.radius ?? 0) <= 0;
+    if (handFree && t >= mem.nextKiteRoll) {
+      mem.nextKiteRoll = t + 4;
+      if (d > oppReach + 0.4 && shotRng.chance(P.ranged * 0.8)) mem.kiteUntil = t + shotRng.range(3, 6);
+    }
+    if (handFree && t < mem.kiteUntil && !retreating) wantD = Math.max(wantD, RANGED_MIN + 0.7);
     let fwd = Math.max(-1, Math.min(1, (d - wantD) * 2.2));
     const crowdedNow = R.cls !== 'short' && d < R.crowded, jammedNow = d < R.jammed;
     if (t > mem.strafeUntil) { mem.strafe = rng.chance(P.strafeKeep) ? mem.strafe : -mem.strafe; mem.strafeUntil = t + rng.range(P.strafeTime[0], P.strafeTime[1]); }
@@ -511,6 +587,29 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       return out;
     }
 
+    // --- 0b. a slip that was chosen early fires late: the head moves just before the blade arrives
+    if (mem.pendingSlip) {
+      const ps = mem.pendingSlip;
+      if (!oppSwinging || ps.seq !== seqKey || t > ps.until) mem.pendingSlip = null;
+      else if (t >= ps.at) {
+        mem.pendingSlip = null;
+        out.action = { kind: 'slip', dir: ps.dir }; out.intent = 'slip'; out.reason = ps.why;
+        mem.lastGuard = out.guard;
+        return out;
+      } else { out.guard = ps.g; out.intent = 'slip'; out.reason = `${ps.why} — waiting for it`; mem.lastGuard = out.guard; return out; }
+    }
+
+    // --- 0c. shots: dodge the draw, answer a shot in flight, or take one of my own
+    const rs = rangedMove(obs, d, stam, handFree, oa);
+    if (rs) {
+      if (rs.move) out.move = rs.move;
+      if (rs.action) out.action = rs.action;
+      if (rs.guard) out.guard = rs.guard;
+      if (rs.face !== undefined) out.face = rs.face;
+      out.intent = rs.intent; out.reason = rs.reason; mem.lastGuard = out.guard;
+      return out;
+    }
+
     // --- 1. answer an incoming strike
     const threatRange = oppReach + 0.55;
     if ((oppSwinging || oppAux) && d < threatRange && (oa.phase === 'windup' || oa.phase === 'active') && mem.handledOppSeq !== seqKey) {
@@ -541,6 +640,15 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
         const dir = sidestep ? [mem.strafe, 0.1] : [away * 0.3, -1];
         let evU = P.evadeBias + P.footwork * 0.7 + (heavyBlunt ? 0.25 : 0) + (remaining > 0.12 ? 0.2 : -0.3) - (obs.arena.myWall < 1.2 && !sidestep ? 0.6 : 0) - (stam < 0.15 ? 0.5 : 0) + mem.oppEvades * 0;
         options.push([{ type: 'evade', dir }, evU, `${sidestep ? 'sidestep' : 'back-step'} the ${oa.style}`]);
+        // head movement, Half Sword style: lean off the line of a thrust, overhead or high cut, or duck under a flat
+        // swing, with the feet planted. Made late, it leaves them in range and wide open for the counter.
+        const duck = (oa.style === 'horizontal_r' || oa.style === 'horizontal_l') && oa.height !== 'low';
+        const slipDir = duck ? [0, 1] : [oa.style === 'thrust' || oa.style === 'overhead' ? (mem.strafe >= 0 ? 1 : -1) : away, 0];
+        if (oa.height !== 'low' && (duck || oa.style !== 'horizontal_r' && oa.style !== 'horizontal_l')) {
+          const slipU = P.slipBias + 0.35 + P.footwork * 0.35 + (1 - P.caution) * 0.2 + (oa.height === 'high' ? 0.25 : 0) + (me.shield.radius > 0 ? -0.2 : 0.15)
+            + (heavyBlunt ? 0.2 : 0) - (stam < 0.12 ? 0.6 : 0);
+          options.push([{ type: 'slip', dir: slipDir, g }, slipU, `${duck ? 'duck under' : 'slip'} the ${oa.style} ${oa.height}`]);
+        }
         // roll: 20 stamina for a long stretch of invulnerability, past their flank and into a free strike
         if (me.stamina >= 22) {
           const rollU = P.rollBias + 0.2 + P.footwork * 0.45 + (heavyBlunt ? 0.3 : 0) + (inTime ? -0.15 : 0.35) + (remaining > 0.04 ? 0.1 : -0.4)
@@ -562,6 +670,13 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       const [o, why] = choice;
       if (o.type === 'block') { out.guard = o.g; out.intent = 'block'; out.reason = why; out.move = [0, Math.min(0, fwd)]; }
       if (o.type === 'evade') { out.action = { kind: 'evade', dir: o.dir }; out.intent = 'evade'; out.reason = why; }
+      if (o.type === 'slip') {
+        // fire it ~0.1 s before contact; until then hold a guard as a hedge
+        if (remaining > 0.14) {
+          mem.pendingSlip = { at: t + remaining - 0.1, until: t + remaining + 0.3, dir: o.dir, g: o.g, seq: seqKey, why };
+          out.guard = o.g; out.intent = 'slip'; out.reason = `${why} — waiting for it`;
+        } else { out.action = { kind: 'slip', dir: o.dir }; out.intent = 'slip'; out.reason = why; }
+      }
       if (o.type === 'roll') { out.action = { kind: 'roll', dir: o.dir }; out.intent = 'roll'; out.reason = why; }
       if (o.type === 'stophit') {
         const line = me.weapon.id === 'mace' || me.weapon.id === 'maul' ? { style: 'diag_r', height: 'high' } : { style: 'thrust', height: 'mid' };

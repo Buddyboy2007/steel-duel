@@ -1,14 +1,16 @@
 // What an agent is allowed to know each tick. Its own state is exact and current;
 // the opponent is seen PERCEPTION_DELAY_TICKS late and feints look like real attacks.
 import { len, sub, toLocal, wrapAngle, yawTo, round } from './math.js';
-import { WEAPONS, SHIELDS, sweetReach, weaponRange } from './catalog.js';
+import { WEAPONS, SHIELDS, ANCESTRIES, sweetReach, weaponRange } from './catalog.js';
 import { ARENA, DT, PERCEPTION_DELAY_TICKS, publicSnapshot } from './world.js';
 
 // Rough reach from body centre to where the weapon can still connect with a torso.
 export function reachOf(loadout) {
-  const w = WEAPONS[loadout.weapon];
-  return round(0.12 + w.reachArm + w.length + 0.12, 100);
+  const w = WEAPONS[loadout.weapon], h = frameOf(loadout).h;
+  return round((0.12 + w.reachArm) * h + w.length + 0.12, 100);
 }
+// Body frame by ancestry ({ h, w }): size only, as pose.js draws and collides it.
+export const frameOf = (loadout) => ANCESTRIES[loadout?.ancestry]?.body ?? ANCESTRIES.human.body;
 
 function eventVisibleTo(e, meId) {
   if (e.type === 'action' && e.who !== meId) {
@@ -37,14 +39,14 @@ export function buildObservation(world, i) {
       rollOpen: (me.rollOpenUntil ?? -1) >= world.t ? round(me.rollOpenUntil - world.t, 100) : 0,
       heaveIn: round(Math.max(0, (me.heaveReadyAt ?? 0) - world.t), 10),   // seconds until a long weapon's power shove is ready
       clinch: me.clinch ? { role: me.clinch.role, t: round(me.clinch.t, 100), choice: me.clinch.choice } : null,
-      loadout: me.loadout, profile: me.profile, reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
+      loadout: me.loadout, profile: me.profile, frame: frameOf(me.loadout), reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
       shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
       weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, range: weaponRange(me.loadout.weapon),
       // my flask for this round: which one, whether it is drunk, and how long it still works
       potion: me.potion ? { id: me.potion.id, drunk: me.potion.drunk, live: me.potion.drunk && world.t < me.potion.until, left: me.potion.drunk ? round(Math.max(0, me.potion.until - world.t), 10) : 0 } : null,
     },
     opp: {
-      id: opp.id, ...o, loadout: opp.loadout, reach: reachOf(opp.loadout), sweet: sweetReach(opp.loadout.weapon),
+      id: opp.id, ...o, loadout: opp.loadout, frame: frameOf(opp.loadout), reach: reachOf(opp.loadout), sweet: sweetReach(opp.loadout.weapon),
       weapon: WEAPONS[opp.loadout.weapon], shield: SHIELDS[opp.shieldBroken ? 'none' : opp.loadout.shield], shieldBroken: !!opp.shieldBroken,
       shieldCondition: round(opp.shieldBroken ? 0 : opp.shieldCondition, 10),   // splinters are plain to see
       range: weaponRange(opp.loadout.weapon),
@@ -57,6 +59,12 @@ export function buildObservation(world, i) {
       oppFacingMe: round(Math.abs(wrapAngle(yawTo(o.pos, me.pos) - o.yaw)), 1000), // 0 = squarely facing me
       yawToOpp: round(yawTo(me.pos, o.pos), 1000),
     },
+    // shots in flight: where each is, where it is going, and how long until it reaches my body (null if it will not)
+    projectiles: (world.projectiles ?? []).map((p) => {
+      const rel = [me.pos[0] - p.pos[0], me.pos[2] - p.pos[2]], sp = Math.hypot(p.vel[0], p.vel[2]) || 1;
+      const along = (rel[0] * p.vel[0] + rel[1] * p.vel[2]) / sp, miss = Math.abs(rel[0] * p.vel[2] - rel[1] * p.vel[0]) / sp;
+      return { id: p.id, kind: p.kind, mine: p.owner === me.id, pos: p.pos.map((x) => round(x, 100)), vel: p.vel.map((x) => round(x, 100)), eta: !p.owner || p.owner === me.id || along < 0 || miss > 0.7 ? null : round(along / sp, 1000), miss: round(miss, 100), reflected: p.reflected };
+    }),
     arena: { radius: ARENA.radius, myWall: wall(me.pos), oppWall: wall(o.pos), center: [0, 0, 0] },
     events,
   };

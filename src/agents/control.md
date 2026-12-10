@@ -59,6 +59,8 @@ Actions:
 - `{ kind: 'counter', style, height }` — only inside a counter window (after you parry, or after the opponent whiffs near you); much faster windup, bonus damage.
 - `{ kind: 'cancel' }` — during your own windup: turn it into a feint on the spot.
 - `{ kind: 'evade', dir: [x, z] }` — quick step burst in a local direction.
+- `{ kind: 'slip', dir: [side, duck] }` — head movement with the feet planted: `side` -1/+1 leans the head and torso off the line to the left/right; `duck` 1 drops under the blow instead. ~0.4 s, 5 stamina. A strike that misses because of it opens a longer counter window.
+- `{ kind: 'shoot' }` — the corner's ranged weapon (`me.loadout.ranged`: fireball, iceball, lightning, arrow, crossbow, revolver). Legal only with no shield (or a broken one) and at least 3.5 m apart (beyond any weapon's reach); unlimited. The shot flies as an object (`obs.projectiles`) and is aimed where you last saw the target: it can be dodged, slipped, rolled through, blocked on a shield (no shield wear), parried by a guard set just in time, or reflected by a strike whose active phase meets it.
 - `{ kind: 'roll', dir: [x, z] }` — a full tumble (20 stamina, needs 20 to start). Invulnerable from the start until it ends (0.6 s); the short recovery after it is open. For 0.6 s after the recovery your next `attack` costs no stamina and winds up 40% faster, or a `drink` goes down 40% faster (`obs.me.rollOpen` > 0 while that lasts). Heavy armor rolls shorter, not longer.
 - `{ kind: 'kick' }`, `{ kind: 'shove' }`, `{ kind: 'bash' }` (raised shield only), `{ kind: 'grapple' }`.
 - In a clinch: `{ kind: 'throw' }` or `{ kind: 'break' }`; a seeded contest weighted by stamina decides who gets their way.

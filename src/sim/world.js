@@ -2,10 +2,10 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS } from './potions.js';
-import { computePose, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
-import { toWorld, dirToWorld } from './math.js';
+import { computePose, bodyToWorld, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
+import { dirToWorld } from './math.js';
 import { sanitizeOutcome, sanitizeProfile } from '../rules/contract.js';
 
 export const DT = 1 / 60;
@@ -22,6 +22,7 @@ const SWEEP_STEP = 0.04;          // max blade travel per collision substep (m),
 // Non-weapon action timings (seconds at actionSpeedMul 1): [windup, active, recovery]
 const TIMINGS = {
   evade: [0.03, 0.24, 0.18],
+  slip: [0.02, 0.26, 0.14],     // head movement: lean off the line or duck under, feet planted
   roll: [0.06, 0.55, 0.22],     // i-frames through windup + active; recovery is open
   kick: [0.22, 0.14, 0.36],
   punch: [0.09, 0.1, 0.28],    // off-hand jab once the shield is gone
@@ -30,6 +31,10 @@ const TIMINGS = {
   grapple: [0.12, 0.18, 0.45],
   drink: DRINK_TIMINGS,
 };
+// Bleeding: a cut or pierce that reaches flesh opens a wound. Each wound adds to a bleed rate (vitality/s) that
+// clots away over time; the rate is capped so a fighter cannot bleed out in seconds.
+export const BLEED = { perDamage: 0.035, cap: 1.6, clot: 7, min: 3 };   // clot: e-folding seconds; min: smallest wound that bleeds
+const SHOT = { activeT: 0.08, ttl: 2.5, reflectSpeed: 1.15 };
 const CRAMPED_LOG_GAP = 1.5;
 const HEAVE_COOLDOWN = 20;         // seconds between a long weapon's power shoves
 const ROLL_OPENING = 0.6;          // seconds after a roll's recovery in which the next attack is free and quick
@@ -56,7 +61,7 @@ export function quantizeControl(c) {
       }
     }
     if (a.kind === 'shove' && a.power) act.power = true;
-    if (a.kind === 'evade' || a.kind === 'roll') act.dir = [round(q(a.dir?.[0], 0.05), 100), round(q(a.dir?.[1] ?? -1, 0.05), 100)];
+    if (a.kind === 'evade' || a.kind === 'roll' || a.kind === 'slip') act.dir = [round(q(a.dir?.[0], 0.05), 100), round(q(a.dir?.[1] ?? -1, 0.05), 100)];
     out.action = act;
   }
   return out;
@@ -82,7 +87,7 @@ function restingSeg(f, deflect) {
   const keep = f.deflect; f.deflect = deflect;
   const wp = weaponPoseLocal(f); f.deflect = keep;
   const w = WEAPONS[f.loadout.weapon];
-  const dir = dirToWorld(f.yaw, wp.dir), grip = toWorld(f.pos, f.yaw, wp.hand);
+  const dir = dirToWorld(f.yaw, wp.dir), grip = bodyToWorld(f, wp.hand);
   return { a: add(grip, scale(dir, -(w.butt || 0))), b: add(grip, scale(dir, w.length)), hand: wp.hand, dirL: wp.dir, w };
 }
 function segBlocked(seg, opp, oppPose) {
@@ -181,7 +186,7 @@ function makeFighter(id, loadout, rules, pos, yaw) {
     state: 'idle', stateT: 0, action: null, actionSeq: 0,
     stamina: profile.staminaMax, vitality: 100,
     counterUntil: -1, rollOpenUntil: -1, heaveReadyAt: 0, skidUntil: -1, clinch: null,
-    walkPhase: 0, stepAmp: 0, stepDir: [0, 1],
+    walkPhase: 0, stepAmp: 0, stepDir: [0, 1], weave: 0,
     prevWeapon: null, prevAux: null, deflect: [0, 0, 0],
     stats: { attacks: 0, feints: 0, counters: 0, hits: 0, haftHits: 0, blocked: 0, parried: 0, whiffs: 0, kicks: 0, punches: 0, shoves: 0, bashes: 0, grapples: 0, throws: 0, evades: 0, rolls: 0, dodged: 0, damageDealt: 0, knockdowns: 0 },
   };
@@ -242,6 +247,8 @@ export class World {
       const id = potions[f.id];
       f.potion = POTIONS[id] ? { id, drunk: false, at: -1, until: -1 } : null;
     }
+    this.projectiles = [];   // shots in flight: { id, kind, owner, pos, vel, ttl, firedAt, reflected }
+    this.shotSeq = 0;
     this.history = []; // public snapshots per tick, for perception delay
     this.pushHistory();
   }
@@ -281,8 +288,9 @@ export class World {
       const active = (style === 'thrust' ? 0.16 / m : 2.95 / (weapon.swingSpeed * m)) * (cramp > 1 ? 1.25 : 1) / quick;
       return [windup, active, weapon.recovery * (cramp > 1 ? 1.15 : 1) / (m * quick)];
     }
+    if (kind === 'shoot') { const r = RANGED[f.loadout.ranged] ?? RANGED.arrow; return [r.windup / m, SHOT.activeT, r.recovery / m]; }
     const t = TIMINGS[kind];
-    const mul = kind === 'evade' || kind === 'roll' ? 1 : 1 / m;
+    const mul = kind === 'evade' || kind === 'roll' || kind === 'slip' ? 1 : 1 / m;
     return [t[0] * mul, t[1] * mul, t[2] * mul];
   }
 
@@ -292,12 +300,14 @@ export class World {
     const weapon = WEAPONS[f.loadout.weapon];
     const kind = req.kind;
     const legal = {
-      attack: true, feint: true, evade: true, roll: true, kick: true, shove: true, grapple: true,
+      attack: true, feint: true, evade: true, slip: true, roll: true, kick: true, shove: true, grapple: true,
       counter: this.t <= f.counterUntil && f.loadout.shield !== 'tower',   // a tower is for turtling: no counter-strikes behind it
       bash: SHIELDS[f.loadout.shield].radius > 0 && !f.shieldBroken && f.shieldRaise >= 0.6,
       drink: !!f.potion && !f.potion.drunk,
       // the arm that held the shield is free: a one-hander can throw a jab with it
       punch: !!f.shieldBroken && offHandFree(weapon),
+      // the ranged weapon needs the off hand: no shield, or the shield is gone; and only at long range
+      shoot: (SHIELDS[f.loadout.shield].radius <= 0 || !!f.shieldBroken) && len(sub(opp.pos, f.pos)) >= RANGED_MIN && opp.state !== 'dead',
     }[kind];
     if (!legal) return false;
     const d = len(sub(opp.pos, f.pos));
@@ -334,6 +344,8 @@ export class World {
       if (R.cls === 'short' && d < R.close) a.close = true;
     }
     if (kind === 'evade' || kind === 'roll') a.dir = norm(v(req.dir[0], 0, req.dir[1]));
+    // slip: dir[0] leans the head left (-1) or right (+1); dir[1] > 0.5 ducks under instead
+    if (kind === 'slip') a.dir = [clamp(+req.dir?.[0] || 0, -1, 1), (req.dir?.[1] ?? 0) > 0.5 ? 1 : 0];
     if (opening) a.fromRoll = true;
     if (power) { a.power = true; f.heaveReadyAt = this.t + HEAVE_COOLDOWN; }
     if (kind === 'punch') f.vel = add(f.vel, v(Math.sin(f.yaw) * 1.8, 0, Math.cos(f.yaw) * 1.8));   // the jab steps in behind the fist
@@ -350,8 +362,11 @@ export class World {
     else if (kind === 'bash') st.bashes++;
     else if (kind === 'grapple') st.grapples++;
     else if (kind === 'evade') st.evades++;
+    else if (kind === 'slip') st.slips = (st.slips ?? 0) + 1;
     else if (kind === 'roll') st.rolls++;
+    else if (kind === 'shoot') st.shots = (st.shots ?? 0) + 1;
     if (kind === 'drink') a.potion = f.potion.id;
+    if (kind === 'shoot') a.ranged = f.loadout.ranged;
     const what = a.style ? `${kind} ${a.style.replace('_', ' ')} ${a.height}` : kind;
     this.log('action', f, { kind, style: a.style ?? null, height: a.height ?? null, feint: kind === 'feint', fromRoll: !!opening, power }, `${f.id} starts ${power ? 'a power shove with the haft' : what}${kind === 'feint' ? ' (feint)' : ''}${opening ? ' out of the roll' : ''}`);
     return true;
@@ -377,6 +392,141 @@ export class World {
     if (!(this.t < (f.burnUntil ?? -1)) || f.state === 'dead') return;
     f.vitality = Math.max(0, f.vitality - ELEMENTS.fire.burnPerSec * DT);
     if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'burning' }, `${f.id} burns down`); this.finish(this.other(f).id, 'ko'); }
+  }
+
+  bleedTick(f) {
+    if (!(f.bleedRate > 0) || f.state === 'dead') return;
+    f.vitality = Math.max(0, f.vitality - f.bleedRate * DT);
+    f.bleedRate *= Math.exp(-DT / BLEED.clot);
+    if (f.bleedRate < 0.02) f.bleedRate = 0;
+    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'bleeding' }, `${f.id} bleeds out`); this.finish(this.other(f).id, 'ko'); }
+  }
+
+  // ---- ranged ----------------------------------------------------------------------
+  // The shot leaves the off hand at chest height, aimed at where the shooter last SAW the target's chest
+  // (perception delay), so a target moving across the line makes it miss.
+  fire(f) {
+    const r = RANGED[f.loadout.ranged] ?? RANGED.arrow;
+    const opp = this.other(f);
+    const seen = this.perceived(this.fighters.indexOf(opp)).pos;
+    const pose = computePose(f);
+    const from = add(lerp(pose.joints.shoulderL, pose.joints.handL, 0.8), v(0, 0.05, 0));
+    const target = v(seen[0], 1.3, seen[2]);
+    const dir = norm(sub(target, from));
+    const flat = Math.hypot(target[0] - from[0], target[2] - from[2]);
+    const tof = flat / r.speed;
+    // lob a dropping shot just enough to land on target
+    const vel = add(scale(dir, r.speed), v(0, r.drop * tof * 0.5, 0));
+    const p = { id: ++this.shotSeq, kind: r.id, owner: f.id, pos: from, prev: from, vel, ttl: SHOT.ttl, firedAt: this.t, reflected: 0, passed: null };
+    this.projectiles.push(p);
+    this.log('shot', f, { ranged: r.id, shot: p.id, from: from.map((x) => round(x, 100)), dist: round(len(sub(opp.pos, f.pos)), 100) }, `${f.id} ${{ fireball: 'hurls a fireball', iceball: 'hurls an iceball', lightning: 'calls down lightning', arrow: 'looses an arrow', crossbow: 'shoots a crossbow bolt', revolver: 'fires the revolver' }[r.id]}`);
+  }
+
+  stepProjectiles(poses, poses0) {
+    if (!this.projectiles.length) return;
+    const keep = [];
+    for (const p of this.projectiles) {
+      const r = RANGED[p.kind];
+      p.prev = p.pos;
+      p.vel = add(p.vel, v(0, -r.drop * DT, 0));
+      p.pos = add(p.pos, scale(p.vel, DT));
+      p.ttl -= DT;
+      const gone = p.ttl <= 0 || p.pos[1] < 0 || Math.hypot(p.pos[0], p.pos[2]) > ARENA.radius + 1.5;
+      if (this.over || gone) { if (gone && !this.over) this.log('shot_spent', p.owner, { shot: p.id, ranged: p.kind }, ''); continue; }
+      const di = this.fighters.findIndex((f) => f.id !== p.owner);
+      const def = this.fighters[di], att = this.other(def);
+      if (def.state === 'dead' || p.passed === def.id) { keep.push(p); continue; }
+      if (this.shotContact(p, r, att, def, poses[di], poses0?.[di])) continue;   // spent on contact
+      // past them without contact: whatever they were doing got them out of the way
+      const toward = dot(sub(def.pos, p.pos), p.vel), was = dot(sub(def.pos, p.prev), p.vel);
+      if (toward < 0 && was >= 0 && Math.hypot(p.pos[0] - def.pos[0], p.pos[2] - def.pos[2]) < 1.2) {
+        p.passed = def.id;
+        const how = def.state === 'action' ? def.action.kind : def.state === 'down' ? 'down' : 'moved';
+        if (how === 'slip' || how === 'evade' || how === 'roll' || how === 'moved') {
+          def.stats.dodged++;
+          this.log('shot_dodge', def, { shot: p.id, ranged: p.kind, how, attacker: att.id }, `${def.id} ${how === 'slip' ? (def.action.dir[1] ? 'ducks under' : 'slips') : how === 'roll' ? 'rolls under' : how === 'evade' ? 'sidesteps' : 'steps off the line of'} ${att.id}'s ${r.name.toLowerCase()} shot`);
+        }
+      }
+      keep.push(p);
+    }
+    this.projectiles = keep;
+  }
+
+  // Returns true when the shot is used up. Order: roll i-frames, shield, the weapon (reflect or parry), the body.
+  shotContact(p, r, att, def, pose, pose0) {
+    const a = p.prev, b = p.pos;
+    const near = (c) => segSegDist(a, b, c.a, c.b).d < c.r + r.radius;
+    const bodyHit = pose.caps.find(near);
+    if (this.invulnerable(def) && (bodyHit || pointSegDist(def.pos, a, b) < 0.6)) {
+      p.passed = def.id; def.stats.dodged++;
+      this.log('shot_dodge', def, { shot: p.id, ranged: p.kind, how: 'roll', attacker: att.id }, `${def.id} rolls through ${att.id}'s ${r.name.toLowerCase()} shot`);
+      return false;
+    }
+    // shield: the shot stops dead in the boards and takes nothing out of them
+    const S = pose.shield;
+    if (S && S.active && !def.shieldBroken && S.raise >= SHIELD_ACTIVE_RAISE) {
+      const n = S.normal, c = S.center;
+      const da = dot(n, sub(a, c)), db = dot(n, sub(b, c));
+      if (da > 0 && db <= 0.02) {
+        const q = lerp(a, b, Math.abs(da - db) > 1e-9 ? clamp(da / (da - db), 0, 1) : 1);
+        const dd = sub(q, c);
+        if (len(sub(dd, scale(n, dot(n, dd)))) <= S.radius + r.radius) {
+          def.stats.blocked++;
+          this.impact(att, def, 'projectile', { projectile: r, blockedBy: 'shield', speed: len(p.vel), damageType: Object.keys(r.dmg)[0] });
+          this.log('shot_block', def, { shot: p.id, ranged: p.kind, by: 'shield', at: q.map((x) => round(x, 100)), attacker: att.id }, `${def.id} catches ${att.id}'s ${r.name.toLowerCase()} shot on the shield`);
+          return true;
+        }
+      }
+    }
+    // the blade: swung into the shot it goes back where it came from; a set guard turns it aside
+    // the blade sweeps between ticks: test it at a few points along that sweep, not only where it ended up
+    const ws = pose.weapon, w0 = pose0?.weapon ?? ws;
+    let bladeD = Infinity;
+    if (ws) for (const u of [0, 0.25, 0.5, 0.75, 1]) bladeD = Math.min(bladeD, segSegDist(a, b, lerp(w0.a, ws.a, u), lerp(w0.b, ws.b, u)).d);
+    if (ws && def.loadout.weapon !== 'unarmed' && bladeD < 0.07 + r.radius) {
+      const at = lerp(a, b, 0.5).map((x) => round(x, 100));
+      const swinging = def.state === 'action' && (def.action.kind === 'attack' || def.action.kind === 'counter') && def.action.phase === 'active';
+      if (swinging && r.id !== 'lightning' || swinging && p.reflected === 0 && r.id === 'lightning') {
+        // reflected: back at the shooter's chest, a little faster, now theirs to dodge
+        const target = v(att.pos[0], 1.3, att.pos[2]);
+        p.vel = scale(norm(sub(target, p.pos)), len(p.vel) * SHOT.reflectSpeed);
+        p.owner = def.id; p.reflected++; p.passed = null; p.ttl = SHOT.ttl;
+        def.action.contact = true; def.stats.reflects = (def.stats.reflects ?? 0) + 1;
+        this.log('reflect', def, { shot: p.id, ranged: p.kind, at, attacker: att.id }, `${def.id} swats ${att.id}'s ${r.name.toLowerCase()} back at them!`);
+        return false;
+      }
+      const set = def.state === 'idle' && def.guardSetAt >= p.firedAt - 0.4 && this.t - def.guardSettledAt <= PARRY_WINDOW * 3;
+      if (set) {
+        def.stats.parried++;
+        this.impact(att, def, 'projectile', { projectile: r, blockedBy: 'weapon', parry: true, speed: len(p.vel), damageType: Object.keys(r.dmg)[0] });
+        this.log('shot_parry', def, { shot: p.id, ranged: p.kind, at, attacker: att.id }, `${def.id} parries ${att.id}'s ${r.name.toLowerCase()} shot aside`);
+        return true;
+      }
+      if (def.state === 'idle' || def.state === 'action') {
+        this.impact(att, def, 'projectile', { projectile: r, blockedBy: 'weapon', speed: len(p.vel), damageType: Object.keys(r.dmg)[0] });
+        this.log('shot_block', def, { shot: p.id, ranged: p.kind, by: 'weapon', at, attacker: att.id }, `${def.id} blocks ${att.id}'s ${r.name.toLowerCase()} shot with the ${WEAPONS[def.loadout.weapon].name.toLowerCase()}`);
+        return true;
+      }
+    }
+    if (!bodyHit) return false;
+    const zone = bodyHit.zone, damageType = Object.keys(r.dmg)[0];
+    const hp = lerp(a, b, 0.5).map((x) => round(x, 100));
+    const { o } = this.impact(att, def, 'projectile', { projectile: r, zone, damageType, speed: len(p.vel), reflected: p.reflected > 0 });
+    att.stats.hits = (att.stats.hits ?? 0) + 1;
+    this.log('shot_hit', def, { shot: p.id, ranged: p.kind, zone, at: hp, attacker: att.id, damage: round(o.vitalityDamage, 10), reflected: p.reflected > 0, note: o.note }, `${att.id}'s ${p.reflected ? 'returned ' : ''}${r.name.toLowerCase()} shot hits ${def.id} in the ${zone}${o.note ? ` (${o.note})` : ''}`);
+    if (def.state !== 'dead') this.shotEffect(r, att, def, p);   // magic and heavy shots work through armour
+    return true;
+  }
+
+  // what a clean hit does on top of the damage
+  shotEffect(r, att, def, p) {
+    const t = this.t;
+    if (r.effect === 'burn') { const fresh = !(t < (def.burnUntil ?? -1)); def.burnUntil = round(t + ELEMENTS.fire.dur, 1e6); if (fresh) this.log('burn', def, { by: att.id, dur: ELEMENTS.fire.dur }, `${def.id} catches fire`); }
+    else if (r.effect === 'chill') { const fresh = !(t < (def.chillUntil ?? -1)); def.chillUntil = round(t + ELEMENTS.frost.dur * 1.5, 1e6); if (fresh) this.log('chill', def, { by: att.id, dur: ELEMENTS.frost.dur * 1.5 }, `${def.id} is chilled`); }
+    else if (r.effect === 'shock') { def.shockUntil = round(t + 0.7, 1e6); def.stamina = Math.max(0, def.stamina - 15); this.enterStagger(def, 0.7, 'shocked'); }
+    else if (r.effect === 'stagger') this.enterStagger(def, 0.55, 'crossbow bolt');
+    else if (r.effect === 'knock') { const away = norm(v(p.vel[0], 0, p.vel[2])); def.vel = add(def.vel, scale(away, 2.5 * 80 / def.profile.mass)); this.enterStagger(def, 0.35, 'shot'); }
+    // 'bleed' (arrow) needs nothing extra: a pierce to flesh already opens a wound
   }
 
   drink(f) {
@@ -436,6 +586,13 @@ export class World {
         def.shieldBroken = true;
         this.log('shield_break', def, {}, `${def.id}'s shield splinters and falls away`);
       }
+    }
+    // a cut or pierce that got through to flesh opens a wound
+    if ((im.kind === 'weapon' || im.kind === 'projectile') && im.blockedBy === 'none' && (im.damageType === 'cut' || im.damageType === 'pierce') && o.vitalityDamage >= BLEED.min && def.state !== 'dead') {
+      const was = def.bleedRate ?? 0;
+      def.bleedRate = Math.min(BLEED.cap, was + o.vitalityDamage * BLEED.perDamage);
+      def.stats.wounds = (def.stats.wounds ?? 0) + 1;
+      this.log('bleed', def, { zone: im.zone, rate: round(def.bleedRate, 100), fresh: was < 0.05 }, was < 0.05 ? `${def.id} is bleeding from the ${im.zone}` : `${def.id} bleeds harder`);
     }
     def.balance = Math.max(0, def.balance - (o.knockback * 0.07 + o.defenderStagger * 0.25 + (o.knockdown ? 0.5 : 0)));
     if (o.knockback > 0) {
@@ -756,7 +913,7 @@ export class World {
       const { f: fw, r: rt } = basis(f.yaw);
       let speedMul = 0;
       if (f.state === 'idle') speedMul = 1;
-      else if (f.state === 'action') speedMul = f.action.kind === 'evade' || f.action.kind === 'roll' ? 0 : f.action.kind === 'drink' ? 0.35 : f.action.phase === 'windup' ? 0.4 : f.action.phase === 'active' ? 0.55 : 0.3;
+      else if (f.state === 'action') speedMul = f.action.kind === 'evade' || f.action.kind === 'roll' ? 0 : f.action.kind === 'slip' ? 0.3 : f.action.kind === 'drink' ? 0.35 : f.action.phase === 'windup' ? 0.4 : f.action.phase === 'active' ? 0.55 : 0.3;
       const mv = c.move;
       let mvLen = Math.hypot(mv[0], mv[1]);
       const mx = mvLen > 1 ? mv[0] / mvLen : mv[0], mz = mvLen > 1 ? mv[1] / mvLen : mv[1];
@@ -821,15 +978,21 @@ export class World {
         continue;
       }
       if (a.t >= a.dur) {
-        if (a.phase === 'windup') { a.phase = 'active'; a.t = 0; a.dur = a.durs.active; }
+        if (a.phase === 'windup') { a.phase = 'active'; a.t = 0; a.dur = a.durs.active; if (a.kind === 'shoot') this.fire(f); }
         else if (a.phase === 'active') {
           if (a.kind === 'drink') this.drink(f);
+          else if (a.kind === 'shoot') { /* the shot left at the start of the active phase */ }
           else if (a.kind === 'roll') f.rollOpenUntil = this.t + a.durs.recovery + ROLL_OPENING;
           else if (!a.contact && a.kind !== 'evade') {
             const opp = this.other(f);
             if (a.kind === 'attack' || a.kind === 'counter') f.stats.whiffs++;
             this.log('whiff', f, { kind: a.kind, style: a.style ?? null }, `${f.id}'s ${a.style ? a.style.replace('_', ' ') : a.kind} misses`);
             if (len(sub(opp.pos, f.pos)) < 2.4 && opp.state !== 'dead') opp.counterUntil = this.t + COUNTER_WINDOW;
+            // they made it miss with their head: a slip leaves them square and close, so the counter comes sooner and lasts longer
+            if (opp.state === 'action' && opp.action.kind === 'slip' && (a.kind === 'attack' || a.kind === 'counter')) {
+              opp.counterUntil = this.t + COUNTER_WINDOW + 0.25; opp.stats.dodged++; opp.action.made = true;
+              this.log('slip', opp, { attacker: f.id, dir: opp.action.dir, at: computePose(opp).joints.head }, `${opp.id} ${opp.action.dir[1] ? 'ducks under' : 'slips'} ${f.id}'s ${a.style ? a.style.replace('_', ' ') : a.kind}`);
+            }
           }
           this.toRecovery(f);
         } else { f.state = 'idle'; f.action = null; }
@@ -852,8 +1015,9 @@ export class World {
       }
       const k = att.action.kind;
       if (k === 'attack' || k === 'counter') this.checkWeaponContact(att, def, poses[i], poses[1 - i]);
-      else if (k !== 'evade' && k !== 'feint' && k !== 'drink') this.checkAuxContact(att, def, poses[i], poses[1 - i]);
+      else if (k !== 'evade' && k !== 'slip' && k !== 'feint' && k !== 'drink' && k !== 'shoot') this.checkAuxContact(att, def, poses[i], poses[1 - i]);
     }
+    this.stepProjectiles(poses, poses0);
     this.stepClinch();
 
     // 5. integrate, keep inside the circle, separate bodies, keep inside the circle again
@@ -896,6 +1060,7 @@ export class World {
       }
       if (f.state !== 'dead') this.potionTick(f);
       this.elementTick(f);
+      this.bleedTick(f);
       // balance: recovers while upright, and a fighter who has lost it stumbles
       f.balance = Math.min(1, f.balance + (f.state === 'idle' ? 0.9 : f.state === 'action' ? 0.4 : 0.2) * DT);
       if (f.balance < 0.2 && (f.state === 'idle' || f.state === 'action')) {
@@ -905,6 +1070,7 @@ export class World {
       // walk animation bookkeeping
       const sp = Math.hypot(f.vel[0], f.vel[2]);
       f.walkPhase = (f.walkPhase + sp * DT * 5.4) % (Math.PI * 2);
+      f.weave = ((f.weave ?? 0) + DT * (f.state === 'stagger' ? 2.2 : 1)) % 1000;
       f.stepAmp += (clamp(sp / BASE.walk, 0, 1) - f.stepAmp) * 0.2;
       if (sp > 0.05) {
         const l = toLocal(v(0, 0, 0), f.yaw, v(f.vel[0], 0, f.vel[2]));
@@ -983,10 +1149,10 @@ export class World {
     return this.fighters.map((f) => ({
       id: f.id, loadout: f.loadout, pos: [...f.pos], vel: [...f.vel], yaw: f.yaw, guard: { ...f.guard },
       state: f.state, stateT: f.stateT, action: f.action ? { ...f.action, durs: { ...f.action.durs } } : null,
-      walkPhase: f.walkPhase, stepAmp: f.stepAmp, stepDir: [...f.stepDir], stamina: f.stamina, staminaMax: f.profile.staminaMax,
+      walkPhase: f.walkPhase, weave: round(f.weave ?? 0, 1000), stepAmp: f.stepAmp, stepDir: [...f.stepDir], stamina: f.stamina, staminaMax: f.profile.staminaMax,
       vitality: f.vitality, counterUntil: f.counterUntil, rollOpenUntil: f.rollOpenUntil, heaveReadyAt: f.heaveReadyAt, skidUntil: f.skidUntil, clinch: f.clinch ? { ...f.clinch } : null,
       shieldRaise: f.shieldRaise, shieldWant: f.shieldWant, shieldBroken: f.shieldBroken, shieldCondition: f.shieldCondition, armorCondition: { ...f.armorCondition }, armorMax: { ...f.armorMax }, balance: f.balance, deflect: [...f.deflect],
-      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1),
+      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1),
       potion: f.potion ? { ...f.potion, live: !!this.potionLive(f), left: this.potionLive(f) ? round(f.potion.until - this.t, 10) : 0 } : null,
     }));
   }

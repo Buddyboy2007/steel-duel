@@ -14,13 +14,13 @@ function canvasTex(size, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 // soft round glow
-const GLOW = canvasTex(128, (g, s) => {
+export const GLOW = canvasTex(128, (g, s) => {
   const r = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
   r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,255,255,0.55)'); r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r; g.fillRect(0, 0, s, s);
 });
 // four-point star with a hot core (parries and clashes)
-const STAR = canvasTex(128, (g, s) => {
+export const STAR = canvasTex(128, (g, s) => {
   const c = s / 2;
   for (const [w, a] of [[0.05, 1], [0.022, 1]]) {
     for (let k = 0; k < 4; k++) {

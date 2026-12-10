@@ -135,6 +135,22 @@ export const ELEMENTS = {
   frost: { id: 'frost', name: 'Frost',   status: 'chill', dur: 2.0, moveMul: 0.8, actionMul: 0.88, glow: '#8fdcff' },
 };
 
+// Ranged: every fighter carries one, usable forever but only at long range (RANGED_MIN apart) and only with no
+// shield, or once the shield has broken. Projectiles fly as real objects: they can be dodged, slipped, rolled through,
+// blocked (a shield takes no wear from them), parried off a blade, or reflected back by a strike swung into them.
+//   speed m/s, drop m/s² (gravity on the shot), dmg per damage type (as a weapon's damage table), mass (heft),
+//   windup / recovery seconds, effect: what a clean body hit does on top of the damage.
+export const RANGED_MIN = 3.5;   // metres apart: well beyond the longest weapon's reach (~2.5 m)
+export const RANGED = {
+  fireball:  { id: 'fireball',  name: 'Fireball',  speed: 13, drop: 0,   dmg: { blunt: 0.55 }, mass: 0.6, windup: 0.5,  recovery: 0.45, radius: 0.13, effect: 'burn',   color: '#ff7a1a', blurb: 'Slow ball of fire; sets the target burning.' },
+  iceball:   { id: 'iceball',   name: 'Iceball',   speed: 14, drop: 0,   dmg: { blunt: 0.6 },  mass: 0.8, windup: 0.5,  recovery: 0.45, radius: 0.12, effect: 'chill',  color: '#9fe2ff', blurb: 'Packed frost; chills the target, slowing feet and swings.' },
+  lightning: { id: 'lightning', name: 'Lightning', speed: 40, drop: 0,   dmg: { blunt: 0.45 }, mass: 0.2, windup: 0.6,  recovery: 0.5,  radius: 0.08, effect: 'shock',  color: '#d8d0ff', blurb: 'A bolt that is nearly instant; locks the target up for a moment.' },
+  arrow:     { id: 'arrow',     name: 'Bow',       speed: 32, drop: 4,   dmg: { pierce: 0.8 }, mass: 0.1, windup: 0.6,  recovery: 0.35, radius: 0.03, effect: 'bleed',  color: '#c9b48a', blurb: 'Quick and cheap; opens a bleeding wound on flesh but barely scratches anything harder than leather.' },
+  crossbow:  { id: 'crossbow',  name: 'Crossbow',  speed: 40, drop: 3,   dmg: { pierce: 1.0 }, mass: 0.4, windup: 0.35, recovery: 1.2,  radius: 0.03, effect: 'stagger', color: '#9a8a6a', blurb: 'Heavy bolt that knocks the target back on its heels; slow to span again.' },
+  revolver:  { id: 'revolver',  name: 'Revolver',  speed: 75, drop: 0,   dmg: { pierce: 1.15 }, mass: 0.15, windup: 0.3, recovery: 0.6,  radius: 0.015, effect: 'knock', color: '#ffd27a', blurb: 'Old six-shooter. Hardest-hitting and fastest; the only answer is to see the draw coming.' },
+};
+export const RANGED_IDS = Object.keys(RANGED);
+
 export function bladeOf(weapon, blade) {
   const b = BLADES[blade ?? 'steel'];
   if (!weapon || !b || b.id === 'steel') return weapon;
@@ -144,11 +160,13 @@ export function bladeOf(weapon, blade) {
   return { ...weapon, blade: b.id, damage, armorBite: (weapon.armorBite ?? 0) + (edged ? b.bite : 0) };
 }
 
+// body: height and width scale of the frame (pose.js scales joints and hit volumes by it).
+// Size only, never stats: a dwarf is a smaller target who swings low, an orc a broad one.
 export const ANCESTRIES = {
-  human:      { id: 'human',      name: 'Human',      look: { skin: '#c99a76', ears: 'round',  tusks: false, beard: false, snout: false, tail: false } },
-  dwarf:      { id: 'dwarf',      name: 'Dwarf',      look: { skin: '#b98566', ears: 'round',  tusks: false, beard: true,  snout: false, tail: false } },
-  elf:        { id: 'elf',        name: 'Elf',        look: { skin: '#e2c2a4', ears: 'long',   tusks: false, beard: false, snout: false, tail: false } },
-  orc:        { id: 'orc',        name: 'Orc',        look: { skin: '#6f8a4f', ears: 'pointed', tusks: true, beard: false, snout: false, tail: false } },
+  human:      { id: 'human',      name: 'Human', body: { h: 1, w: 1 },      look: { skin: '#c99a76', ears: 'round',  tusks: false, beard: false, snout: false, tail: false } },
+  dwarf:      { id: 'dwarf',      name: 'Dwarf', body: { h: 0.78, w: 0.97 },      look: { skin: '#b98566', ears: 'round',  tusks: false, beard: true,  snout: false, tail: false } },
+  elf:        { id: 'elf',        name: 'Elf', body: { h: 1.09, w: 0.97 },        look: { skin: '#e2c2a4', ears: 'long',   tusks: false, beard: false, snout: false, tail: false } },
+  orc:        { id: 'orc',        name: 'Orc', body: { h: 1.12, w: 1.24 },        look: { skin: '#6f8a4f', ears: 'pointed', tusks: true, beard: false, snout: false, tail: false } },
 };
 
 // Historical inspiration: art and gear styling only. The rules never see it, so it can
@@ -225,14 +243,14 @@ export function normalizeLoadout(loadout, rules) {
   for (const slot of rules.armorSlots) armor[slot] = loadout?.armor?.[slot] ?? null;
   return {
     ancestry: loadout.ancestry ?? 'human', inspiration: loadout.inspiration ?? 'anglosaxon',
-    weapon: loadout.weapon, blade: loadout.blade ?? 'steel', element: loadout.element ?? 'none', shield: loadout.shield ?? 'none', armor,
+    weapon: loadout.weapon, blade: loadout.blade ?? 'steel', element: loadout.element ?? 'none', ranged: RANGED[loadout.ranged] ? loadout.ranged : 'arrow', shield: loadout.shield ?? 'none', armor,
     stance: resolveStance(loadout.stance ?? null, { weapon: loadout.weapon, shield: loadout.shield ?? 'none' }),
   };
 }
 
 // The part of a loadout the rules may see: never the historical inspiration.
 export function rulesLoadout(loadout) {
-  const { inspiration, stance, element, ...rest } = loadout;   // stance shapes the pose and element is a sim status, never the numbers
+  const { inspiration, stance, element, ranged, ...rest } = loadout;   // stance shapes the pose and element is a sim status, never the numbers
   return rest;
 }
 

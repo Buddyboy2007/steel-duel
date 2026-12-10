@@ -70,9 +70,14 @@ function protectionAt(view, zone, damageType) {
 // Armour tanks every blow before health drains. A blow chews points from the piece; better metal loses fewer
 // points to the same blow (protect), so leather goes fastest and netherite slowest. Only when the piece breaks does
 // the share of the blow it could not hold go through, except netherite, which swallows the blow that breaks it.
+// Every metal above leather is ten times as hard-wearing (user spec): the material durability ratios still
+// apply on top, so diamond still outlasts gold, but none of them is chewed through in a few exchanges.
+const TOUGH = 10;
+const toughness = (mat) => (mat.name === 'Leather' ? 1 : TOUGH);
+export const armorPts = (slot, mat) => (ARMOR_POINTS[slot] ?? 300) * mat.durability * toughness(mat);
 const SOAK = 14;   // points lost per point of blow, before protection
 function soakIntoArmor(slot, mat, cond, dmg, damageType, armorBite = 0) {
-  const pts = (ARMOR_POINTS[slot] ?? 300) * mat.durability;
+  const pts = armorPts(slot, mat);
   const prot = (mat.protect[damageType] ?? 0) * (1 - armorBite * 0.4);
   const chew = dmg * SOAK * (1 - prot * 0.6) * (damageType === 'blunt' ? mat.brittle : 1);
   const wear = chew / pts;
@@ -127,7 +132,7 @@ const rules = {
       attack: 6 + w.mass * 3,
       counter: (6 + w.mass * 3) * 0.8,
       feint: 3 + w.mass * 1.5,
-      kick: 11, punch: 7, shove: 8, bash: 10, grapple: 12, evade: 9, throw: 10, break: 6,
+      kick: 11, punch: 7, shove: 8, bash: 10, grapple: 12, evade: 9, slip: 5, shoot: 6, throw: 10, break: 6,
     }[action.kind] ?? 0;
     return base * (action.kind === 'attack' || action.kind === 'counter' ? twoHand : 1) * (1 + f.profile._regenPenalty * 0.5) * (1 + (f.profile._exertion ?? 0));
   },
@@ -210,6 +215,39 @@ const rules = {
       if (warded && mat.ward) { out.defenderStagger *= 0.35; out.knockback *= 0.5; out.knockdown = false; out.note = `${im.damageType} to ${im.zone} shrugged off (${mat.name})`; }
       return out;
     }
+    if (im.kind === 'projectile') {
+      // Ranged shots (catalog RANGED). A shield stops them and takes no wear at all; a weapon block costs a
+      // little stamina, a parry almost none. On the body they soak into armour like a blow, except an arrow:
+      // against anything harder than leather it barely bites (a tenth of the damage, a tenth of the wear).
+      const r = im.projectile;
+      if (im.blockedBy !== 'none') {
+        const sh = im.blockedBy === 'shield';
+        out.shieldWear = 0;
+        out.defenderStamina = sh ? 0 : im.parry ? 2 : 4 + r.mass * 6;
+        out.defenderStagger = im.parry ? 0 : Math.max(0, (sh ? 0.04 : 0.1) + r.mass * 0.1 - poise * 0.1);
+        out.knockback = sh ? r.mass * 0.6 : r.mass * 0.4;
+        out.note = im.parry ? 'shot parried' : `shot blocked (${im.blockedBy})`;
+        return out;
+      }
+      const { slot, mat, cond } = protectionAt(d, im.zone, im.damageType);
+      out.vitalityDamage = 15 * (r.dmg[im.damageType] ?? 0.5) * ZONE_MULT[im.zone] * (im.reflected ? 1.1 : 1);
+      const hard = mat && cond > 0 && mat.name !== 'Leather';
+      const skip = r.id === 'arrow' && hard;
+      if (skip) out.vitalityDamage *= 0.1;
+      let warded = false;
+      if (mat && cond > 0) {
+        const soak = soakIntoArmor(slot, mat, cond, out.vitalityDamage, im.damageType, r.id === 'revolver' ? 0.4 : r.id === 'crossbow' ? 0.25 : 0);
+        out.armorWear[slot] = soak.wear;
+        const cover = ZONE_SLOT[im.zone]?.[1] ?? 1;
+        out.vitalityDamage = out.vitalityDamage * (1 - cover) + soak.through * cover;
+        warded = soak.through === 0;
+      }
+      out.defenderStagger = Math.max(0.05, 0.12 + r.mass * 0.25 + (im.zone === 'head' ? 0.12 : 0) - poise * 0.3);
+      out.defenderStamina = 2 + r.mass * 4;
+      out.knockback = 0.2 + r.mass * 0.8;
+      out.note = skip ? `arrow skips off the ${mat.name.toLowerCase()}` : `${r.name.toLowerCase()} to ${im.zone}${mat ? ` (${mat.name}${warded ? ' held' : ''})` : ''}`;
+      return out;
+    }
     const shielded = im.blockedBy === 'shield';
     if (im.kind === 'kick') Object.assign(out, shielded
       ? { defenderStamina: 0, defenderStagger: 0.12, knockback: 1.6, shieldWear: 0.03, note: 'kick into shield' }
@@ -239,6 +277,7 @@ const rules = {
   describe() {
     return {
       id: this.id, slots: SLOTS,
+      armorPoints: Object.fromEntries(SLOTS.map((sl) => [sl, Object.fromEntries(Object.entries(MATERIALS).map(([k, m]) => [k, Math.round(armorPts(sl, m))]))])),
       materials: Object.fromEntries(Object.entries(MATERIALS).map(([k, m]) => [k, { name: m.name, cost: m.cost, protect: m.protect, mass: m.mass, move: m.move, regen: m.regen, poise: m.poise, durability: m.durability, brittleVsBlunt: m.brittle, color: m.color, staminaPool: m.stamina ?? 0, power: m.power ?? 0, exertion: m.exertion ?? 0, ward: !!m.ward }])),
       ancestries: ANCESTRY_MODS, zoneMult: ZONE_MULT, zoneSlot: ZONE_SLOT,
     };

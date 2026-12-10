@@ -2,7 +2,7 @@
 // positions. The engine uses it for hit detection and the viewer uses the same code to
 // draw, so what you see is exactly what collided.
 import { v, add, sub, scale, norm, lerp, dot, len, clamp, smooth, toWorld, dirToWorld, cross } from './math.js';
-import { WEAPONS, SHIELDS } from './catalog.js';
+import { WEAPONS, SHIELDS, ANCESTRIES } from './catalog.js';
 import { STANCES } from './stances.js';
 
 export const BODY = {
@@ -267,6 +267,19 @@ function ik(root, target, l1, l2, pole) {
 // Rotate about local x: positive lean tips the upper body forward (+z).
 const leanRot = (p, lean) => v(p[0], p[1] * Math.cos(lean) - p[2] * Math.sin(lean), p[1] * Math.sin(lean) + p[2] * Math.cos(lean));
 
+// Head movement. A slip leans the torso off the line (dir[0] -1 left, +1 right); a duck (dir[1] 1) drops
+// the hips and folds forward under the blow. Eases in over windup, holds through active, eases out in recovery.
+// The hit capsules come from this pose, so the head and chest really leave the line.
+export function slipK(f) {
+  const a = f.action;
+  if (f.state !== 'action' || a?.kind !== 'slip') return null;
+  const k = clamp(a.t / Math.max(a.dur, 1e-6), 0, 1);
+  const s = a.phase === 'windup' ? smooth(k) : a.phase === 'active' ? 1 : 1 - smooth(k);
+  return { side: (a.dir?.[0] ?? 0) * s, duck: (a.dir?.[1] ?? 0) * s };
+}
+// Rotate about local z: positive side tips the upper body to +x.
+const sideRot = (p, side) => v(p[0] * Math.cos(side) + p[1] * Math.sin(side), -p[0] * Math.sin(side) + p[1] * Math.cos(side), p[2]);
+
 // Full pose in WORLD space.
 // Roll progress: { angle, squash } while the tumble runs, else null. The tuck comes in over the
 // short windup, the body turns once through the active phase, and unfolds over the first of the recovery.
@@ -279,9 +292,15 @@ export function rollK(f) {
   return k < 0.6 ? { angle: 0, squash: 0.55 + 0.45 * smooth(k / 0.6) } : null;
 }
 
+// Frame size by ancestry: { h, w }. Heights and forward reach scale with h, breadth with w.
+// Pure size: no stat reads it, but it moves every joint and hit volume the engine checks.
+export function bodyScale(f) { return ANCESTRIES[f.loadout?.ancestry]?.body ?? ANCESTRIES.human.body; }
+export function bodyToWorld(f, p) { const bs = bodyScale(f); return toWorld(f.pos, f.yaw, v(p[0] * bs.w, p[1] * bs.h, p[2] * bs.h)); }
+
 export function computePose(f) {
   const weapon = WEAPONS[f.loadout.weapon];
-  const W = (p) => toWorld(f.pos, f.yaw, p);
+  const bs = bodyScale(f);
+  const W = (p) => bodyToWorld(f, p);
   const down = f.state === 'down' || f.state === 'dead';
   const J = {};
   let wpCache = null, flaskOut = null;
@@ -310,12 +329,22 @@ export function computePose(f) {
     if (f.state === 'clinch') lean += 0.25;
     const body = stanceBody(f);
     lean += body.lean;
+    // head movement: slips and ducks, plus a small live weave while squared up (never still, like a boxer)
+    let side = 0, tilt = 0, nod = 0;
+    const sk = slipK(f);
+    if (sk) { side = sk.side * 0.42; tilt = sk.side * 0.25; lean += sk.duck * 0.5; body.crouch += sk.duck * 0.2; }
+    if (f.state === 'idle' || f.state === 'stagger' || (f.state === 'action' && a && a.phase === 'windup')) {
+      const w = f.weave ?? 0;
+      // the weave lives in the neck: the head bobs and sways but the shoulders (and the shield) stay put
+      tilt += Math.sin(w * 1.7) * 0.22 + Math.sin(w * 0.63) * 0.12;
+      nod = Math.sin(w * 1.3) * 0.12;
+    }
     const P = v(0, BODY.pelvisY - body.crouch, 0);
-    const T = (p) => add(P, leanRot(p, lean));
+    const T = (p) => add(P, leanRot(sideRot(p, side), lean));
     J.pelvis = W(P);
     J.chest = W(T(v(0, 0.42, 0)));
     J.neck = W(T(v(0, 0.55, 0)));
-    J.head = W(T(v(0, 0.68, 0)));
+    J.head = W(T(v(Math.sin(tilt) * 0.13, 0.55 + Math.cos(tilt) * Math.cos(nod) * 0.13, Math.sin(nod) * 0.13)));
     const shL = T(v(-BODY.shoulderX, 0.45, 0)), shR = T(v(BODY.shoulderX, 0.45, 0));
     J.shoulderL = W(shL); J.shoulderR = W(shR);
 
@@ -358,6 +387,11 @@ export function computePose(f) {
       const k = clamp(a.t / Math.max(a.dur, 1e-6), 0, 1);
       const ext = a.phase === 'windup' ? 0.15 * smooth(k) : a.phase === 'active' ? 0.15 + 0.85 * smooth(k) : 1 - smooth(k);
       handL = lerp(v(-0.14, 1.34, 0.26), v(-0.06, 1.46, 0.74), ext);
+    } else if (f.state === 'action' && a?.kind === 'shoot') {
+      // the off hand comes up and out at the target with the bow, crossbow, pistol or spell, then drops back
+      const k = clamp(a.t / Math.max(a.dur, 1e-6), 0, 1);
+      const ext = a.phase === 'windup' ? smooth(Math.min(1, k * 1.6)) : a.phase === 'active' ? 1 : 1 - smooth(k);
+      handL = lerp(v(-0.22, 1.12, 0.28), v(-0.1, 1.36, 0.62), ext);
     } else if (weapon.hands === 2) handL = add(wp.hand, scale(wp.dir, -(weapon.gripSpan || 0.16)));
     else if (sp) handL = add(sp.center, v(0.04, 0, -0.06));
     else if (f.shieldBroken && weapon.id !== 'unarmed' && weapon.id !== 'knuckles') handL = add(wp.hand, scale(wp.dir, -0.11));   // shield gone: both hands on the grip
@@ -392,7 +426,7 @@ export function computePose(f) {
   if (rk) {
     const rd = dirToWorld(f.yaw, f.action.dir);
     const ax = norm(cross(v(0, 1, 0), rd));
-    const c = add(v(J.pelvis[0], 0, J.pelvis[2]), v(0, 0.48, 0));
+    const c = add(v(J.pelvis[0], 0, J.pelvis[2]), v(0, 0.48 * bs.h, 0));
     const piv = J.pelvis;
     const rot = (p) => {   // Rodrigues rotation about ax through the origin
       const cs = Math.cos(rk.angle), sn = Math.sin(rk.angle);
@@ -410,11 +444,11 @@ export function computePose(f) {
   // Hit volumes: capsules { zone, a, b, r }.
   const caps = [
     { zone: 'head', a: J.head, b: J.head, r: BODY.headR },
-    { zone: 'torso', a: J.pelvis, b: J.neck, r: BODY.torsoR },
-    { zone: 'arms', a: J.shoulderL, b: J.elbowL, r: 0.05 }, { zone: 'arms', a: J.elbowL, b: J.handL, r: 0.045 },
-    { zone: 'arms', a: J.shoulderR, b: J.elbowR, r: 0.05 }, { zone: 'arms', a: J.elbowR, b: J.handR, r: 0.045 },
-    { zone: 'legs', a: J.hipL, b: J.kneeL, r: 0.075 }, { zone: 'legs', a: J.kneeL, b: J.ankleL, r: 0.055 },
-    { zone: 'legs', a: J.hipR, b: J.kneeR, r: 0.075 }, { zone: 'legs', a: J.kneeR, b: J.ankleR, r: 0.055 },
+    { zone: 'torso', a: J.pelvis, b: J.neck, r: BODY.torsoR * bs.w },
+    { zone: 'arms', a: J.shoulderL, b: J.elbowL, r: 0.05 * bs.w }, { zone: 'arms', a: J.elbowL, b: J.handL, r: 0.045 * bs.w },
+    { zone: 'arms', a: J.shoulderR, b: J.elbowR, r: 0.05 * bs.w }, { zone: 'arms', a: J.elbowR, b: J.handR, r: 0.045 * bs.w },
+    { zone: 'legs', a: J.hipL, b: J.kneeL, r: 0.075 * bs.w }, { zone: 'legs', a: J.kneeL, b: J.ankleL, r: 0.055 * bs.w },
+    { zone: 'legs', a: J.hipR, b: J.kneeR, r: 0.075 * bs.w }, { zone: 'legs', a: J.kneeR, b: J.ankleR, r: 0.055 * bs.w },
   ];
   return { joints: J, weapon: weaponSeg, shield, caps, flask: flaskOut };
 }

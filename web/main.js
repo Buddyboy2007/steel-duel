@@ -12,6 +12,7 @@
 //              &map=coliseum|volcanic|arctic|plains|mountains|desert|marsh|random (default: picked from the seed)
 // Keys: Space pause · N skip a card · D colliders · L event log · H hide HUD · M mute
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import rules from '../src/rules/index.js';
 import { Series } from '../src/sim/series.js';
 import { Match, SCENARIOS, DEFAULT_SCENARIO, registerScenario } from '../src/sim/match.js';
@@ -26,7 +27,10 @@ import { skinFor } from '../src/sim/vanity.js';
 import { buildArena } from './arena.js';
 import { mapFor } from './maps.js';
 import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
-import { CombatFX } from './fx.js';
+import { CombatFX, GLOW, STAR } from './fx.js';
+import { ShotView, SHOT_IMPACT } from './shots.js';
+import { BloodFX } from './blood.js';
+import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
 import { sfx, isMuted } from './sound.js';
@@ -83,6 +87,9 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
+// image-based light: a soft studio room baked once into a prefiltered env map, so metal armour and blades reflect
+// something instead of flat black, and skin picks up gentle fill. One-off cost at load; nothing per frame.
+{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.32; pm.dispose(); }
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 camera.position.set(0, 3.4, ARENA.radius + 0.1); camera.lookAt(0, 0.9, 0);   // where the card orbit starts, inside the wall
 const mapId = mapFor(q.get('map'), seed);           // cosmetic only: the sim never sees the map
@@ -114,6 +121,7 @@ sparks.frustumCulled = false; scene.add(sparks);
 const sp = Array.from({ length: SPARK_N }, () => ({ life: 0, p: [0, -9, 0], v: [0, 0, 0], c: [1, 1, 1], g: 9 }));
 let spNext = 0;
 const vfxRng = (() => { let s = seed ^ 0x9e3779b9; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822507) ^ Math.imul(s ^ (s >>> 13), 3266489909)) >>> 0) / 4294967296; })();
+const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 function burst(at, color, n, speed = 2.5, gravity = 9) {
   const col = new THREE.Color(color);
   for (let i = 0; i < n; i++) {
@@ -137,6 +145,10 @@ function updateSparks(dt) {
 
 // slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
 const fx = new CombatFX(scene);
+// arrows, bolts, bullets and spells in flight (shots.js)
+const shots = new ShotView(scene, burst);
+// blood: sprays from wounds, drips while bleeding, splats on the sand (blood.js)
+const blood = new BloodFX(scene, vfxRng);
 // a swing's trail takes the enchantment's glow, else a pale tint of the blade's metal
 const trailCache = new Map();
 function trailColor(lo) {
@@ -201,7 +213,7 @@ function capture(m) {
   for (const c of COLORS) { const s = sn[series.simSide(c) === 'red' ? 0 : 1]; out[c] = { snap: s, pose: computePose(s) }; }
   return out;
 }
-function resetView() { flow.red = flow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); rags = ragsOf(cur()); spawnRagdolls(); }
+function resetView() { shots?.clear(); blood?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.red = flow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); rags = ragsOf(cur()); spawnRagdolls(); }
 
 // Ragdolls for fighters who go down, knocked down or defeated (view only: the sim and its hash never see them).
 // The fall starts from the last standing pose, shoved along the blow that dropped them, and steps at a fixed rate
@@ -300,7 +312,7 @@ function clonePose(p) {
 resetView();
 
 let status = '';
-const STATUS_TYPES = new Set(['hit', 'block', 'parry', 'glance', 'knockdown', 'armor_break', 'shield_break', 'counter', 'feint', 'throw', 'clinch', 'stagger', 'ko', 'dead', 'wall', 'bash', 'potion', 'potion_end', 'cramped']);
+const STATUS_TYPES = new Set(['hit', 'block', 'parry', 'glance', 'knockdown', 'armor_break', 'shield_break', 'counter', 'feint', 'throw', 'clinch', 'stagger', 'ko', 'dead', 'wall', 'bash', 'potion', 'potion_end', 'cramped', 'shot', 'shot_hit', 'shot_block', 'shot_parry', 'shot_dodge', 'reflect', 'burn', 'chill', 'bleed']);
 function onEvent(e) {
   directorEvent(e);
   const m = cur();
@@ -313,7 +325,13 @@ function onEvent(e) {
     const J = p?.joints; const at = J ? (e.zone === 'head' ? J.head : e.zone === 'legs' ? J.kneeL : e.zone === 'arms' ? J.elbowR : J.chest) : [0, 1, 0];
     const pt = e.at ?? at, heavy = Math.min(1.6, 0.8 + (e.damage ?? 8) / 25);
     if (e.held) burst(pt, '#ffd27a', 14, 3);                    // armour took it: sparks off the plate
-    else burst(pt, '#ff3a1c', 10 + Math.min(30, (e.damage ?? 10) * 0.8), 2.2);
+    else {
+      burst(pt, '#ff3a1c', 6 + Math.min(16, (e.damage ?? 10) * 0.4), 2.2);
+      // flesh: blood thrown along the blow, more for a harder hit; the struck body carries the mark
+      const ap = poseOf(e.who)?.joints?.chest, dir = ap ? norm3([pt[0] - ap[0], 0, pt[2] - ap[2]]) : null;
+      if ((e.damage ?? 0) > 0) blood.spray(pt, 6 + Math.min(40, (e.damage ?? 0) * 1.2), dir, 1.6 + Math.min(1.6, (e.damage ?? 0) * 0.04));
+      if (c && (e.damage ?? 0) > 0) views[c].stain = Math.min(1, (views[c].stain ?? 0) + (e.damage ?? 0) / 90);
+    }
     if (e.element === 'fire') burst(pt, '#ff8a2a', 14, 1.6, -1.5);       // embers drift up
     if (e.element === 'frost') burst(pt, '#d8f6ff', 14, 2.4, 6);
     fx.hit(pt, { held: !!e.held, element: e.element, heavy });
@@ -333,6 +351,41 @@ function onEvent(e) {
   } else if (e.type === 'knockdown' || e.type === 'throw') {
     const p = poseOf(e.who ?? e.target);
     if (p) burst([p.joints.pelvis[0], 0.1, p.joints.pelvis[2]], '#8a7350', 30, 1.4, 3);
+  } else if (e.type === 'shot') {
+    // the release: a flash off the hand in the shot's colour; the revolver adds smoke
+    const R = RANGED[e.ranged], at = e.from ?? poseOf(e.who)?.joints?.handL;
+    if (at) {
+      fx.sprite(at, GLOW, R?.color ?? '#ffffff', { size: e.ranged === 'revolver' ? 0.35 : e.ranged === 'arrow' || e.ranged === 'crossbow' ? 0.08 : 0.4, grow: 1.8, dur: 0.16, alpha: 0.9 });
+      if (e.ranged === 'revolver') burst(at, '#9a948a', 12, 0.7, -0.6);
+      if (e.ranged === 'lightning') fx.ring(at, '#c8b8ff', { size: 0.06, grow: 5, dur: 0.22 });
+    }
+  } else if (e.type === 'shot_hit' || e.type === 'shot_block' || e.type === 'shot_parry' || e.type === 'reflect' || e.type === 'shot_spent') {
+    const I = SHOT_IMPACT[e.ranged] ?? SHOT_IMPACT.arrow;
+    const at = e.at ?? shots.where(e.shot) ?? (e.type === 'shot_hit' ? poseOf(e.who)?.joints?.chest : null);
+    if (at) {
+      if (e.type === 'shot_spent') { burst(at, I[0], Math.ceil(I[1] / 3), I[2] * 0.5, I[3]); return void m; }
+      burst(at, I[0], I[1], I[2], I[3]);
+      fx.sprite(at, GLOW, I[4], { size: e.type === 'shot_hit' ? 0.45 : 0.32, grow: 2, dur: 0.22, alpha: 0.9 });
+      if (e.type === 'shot_hit') {
+        const c = col(e.who), flesh = !/held|armou?r/.test(e.note ?? '');
+        if (flesh && (e.ranged === 'arrow' || e.ranged === 'crossbow' || e.ranged === 'revolver') && (e.damage ?? 0) > 0) {
+          const ap = poseOf(e.attacker)?.joints?.chest, dir = ap ? norm3([at[0] - ap[0], 0, at[2] - ap[2]]) : null;   // out the far side
+          blood.spray(at, 8 + Math.min(30, e.damage * 1.2), dir, 1.8);
+          if (c) views[c].stain = Math.min(1, (views[c].stain ?? 0) + e.damage / 90);
+        }
+        if (c) views[c].flash(RANGED[e.ranged]?.color ?? '#ff2a12', 0.26);
+      } else {
+        const p = poseOf(e.who), c = col(e.who), shield = e.by === 'shield';
+        fx.block(at, { shieldNormal: shield ? p?.shield?.normal : null, parry: e.type !== 'shot_block', weapon: !shield });
+        if (e.type === 'reflect') { fx.sprite(at, STAR, RANGED[e.ranged]?.color ?? '#ffffff', { size: 0.8, grow: 1.4, dur: 0.3 }); fx.ring(at, '#ffffff', { size: 0.1, grow: 7, dur: 0.32 }); }
+        if (c) { if (shield) views[c].pulseShield(); views[c].flash(e.type === 'reflect' ? '#ffffff' : '#c7a35a', 0.14); }
+      }
+    }
+  } else if (e.type === 'bleed') {
+    // a fresh wound opens: a gush from it, and the drips come from that part from now on
+    const J = poseOf(e.who)?.joints, c = col(e.who);
+    blood.wound(c, e.zone);
+    if (J) blood.spray(e.zone === 'head' ? J.neck : e.zone === 'legs' ? J.kneeL : e.zone === 'arms' ? J.elbowR : J.chest, e.fresh ? 14 : 8, null, 1.2);
   } else if (e.type === 'potion') {
     const p = poseOf(e.who), c = col(e.who), pc = POTIONS[e.potion]?.color ?? '#b8483a';
     if (p) burst(p.joints.head, pc, 18, 1.2);
@@ -577,13 +630,20 @@ function direct(dt, live) {
 // big moments hand the director a cut back to the wide shot, held a little longer
 function directorEvent(e) {
   // sound: one place for every match event (the viewer replays them in order, so sound stays in step with the blows)
-  if (e.type === 'hit') sfx.hit(e.damage);
-  else if (e.type === 'parry') sfx.clang();
-  else if (e.type === 'block' || e.type === 'glance') sfx.block();
-  else if (['shove', 'bash', 'punch', 'kick', 'throw'].includes(e.type)) sfx.whoosh(e.type === 'shove' ? 0.8 : 1);
+  if (e.type === 'hit') { if (e.counter) sfx.parry(); else sfx.hit(e.damage); }
+  else if (e.type === 'parry') sfx.parry();
+  else if (e.type === 'block' || e.type === 'glance') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
+  else if (e.type === 'kick' || e.type === 'punch' || e.type === 'bash') sfx.kick();
+  else if (['shove', 'throw'].includes(e.type)) sfx.whoosh(e.type === 'shove' ? 0.8 : 1);
   else if (e.type === 'knockdown') sfx.knockdown();
-  else if (e.type === 'shield_break' || e.type === 'armor_break') sfx.break();
+  else if (e.type === 'shield_break' || e.type === 'armor_break') sfx.shatter();
   else if (e.type === 'ko' || e.type === 'dead') sfx.ko();
+  else if (e.type === 'shot') sfx.shot(e.ranged);
+  else if (e.type === 'shot_hit') sfx.shotHit(e.ranged);
+  else if (e.type === 'reflect') sfx.reflect();
+  else if (e.type === 'shot_parry') sfx.parry();
+  else if (e.type === 'shot_block') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
+  else if (e.type === 'shot_dodge') sfx.whoosh(1.3);
   // impacts shake the camera: a solid hit a little, a knockdown more, the blow that ends it most of all
   if (e.type === 'hit') kick(Math.min(0.22, 0.05 + (e.damage ?? 10) * 0.005));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
@@ -782,7 +842,9 @@ function frame(t) {
     views[c].apply(p, now_[c].snap, clock, dt);
   }
   if (colGrp.visible) drawColliders(COLORS.map((c) => now_[c].pose && { ...now_[c].pose, strike: WEAPONS[now_[c].snap.loadout.weapon]?.strike }));
+  shots.sync(cur().world.projectiles, alpha, dt);
   updateSparks(dt);
+  blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
   for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
   fx.update(dt, camera);
   arena.update(clock, dt);
@@ -807,4 +869,4 @@ addEventListener('keydown', (e) => {
   else if (k === 'n') { if (['intro', 'explain', 'gear', 'versus', 'countdown', 'roundend'].includes(S.phase)) S.t = 1e6; }
 });
 
-window.__sd = { series, S, cur, D, cam, camera, views, dirc, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };
+window.__sd = { series, S, cur, D, cam, camera, views, blood, dirc, scene, renderer, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };

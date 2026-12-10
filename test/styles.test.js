@@ -45,13 +45,14 @@ test('the original duelist, bruiser and fencer set no levers, so they fight exac
 });
 
 // count what the red corner does over a few bouts against a duelist
-// same sword and round shield on both sides, so the gear draw cannot swamp the style
+// same sword and round shield on both sides, so the gear draw cannot swamp the style; fixed ancestries
+// too, since frames differ in size (corners never share one, so red is human and blue an elf throughout)
 const GEAR = { weapon: 'sword', shield: 'round', armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
-function profile(style, seeds = [31, 62, 93, 124]) {
+function profile(style, seeds = [31, 62, 93, 124, 155, 186, 217, 248]) {
   const n = { attack: 0, feint: 0, grapple: 0, shove: 0, bash: 0, evade: 0, secs: 0, dist: 0, ticks: 0 };
   for (const seed of seeds) {
     const id = `custom-style-${style}-${seed}`;
-    registerScenario(id, scenarioFrom({ red: { ai: null, personality: style, gear: GEAR }, blue: { ai: null, personality: 'duelist', gear: GEAR }, maxTime: 40 }));
+    registerScenario(id, scenarioFrom({ red: { ai: null, personality: style, gear: { ...GEAR, ancestry: 'human' } }, blue: { ai: null, personality: 'duelist', gear: { ...GEAR, ancestry: 'elf' } }, maxTime: 40 }));
     const m = new Match({ seed, scenario: id, rules }); let last = null;
     while (m.step()) {
       const [r, b] = m.world.fighters;

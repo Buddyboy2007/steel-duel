@@ -98,13 +98,20 @@ A style is how the fight engine pilots a fighter: temperament (aggression, cauti
 - **One-handed swords:** cutlass, horseman's sabre, falchion, rapier and short sword join the arming sword.
 - **Enchantments:** about 1 weapon in 8 is flaming (burns 1.2 health/s for 2.5 s) and 1 in 8 frost-bound (target moves at 80% and acts at 88% for 2 s). Custom corners can force one with `gear.element`.
 - **Armour soaks first:** a hit wears down the armour piece it lands on before any health goes. Leather soaks the least; netherite swallows everything, even the blow that breaks it.
+- **Hard armour lasts:** every material above leather has ten times the armour points of before (`TOUGH` in `src/rules/baseline.js`). The material ratios still apply on top, so netherite still outlasts gold.
+- **Ancestry sizes (size only, no stats):** dwarves stand at 0.78 of human height, so they get under guards and go for the legs. Elves are human-width but tall (1.09). Orcs are the biggest: 1.12 tall and 1.24 wide. Hit volumes, reach and the pose all scale with the frame. The two corners never share an ancestry.
+- **Head movement:** fighters can slip or duck a strike late, with their feet planted, and then counter (the `slip` action, 5 stamina). Each style weighs this differently (`slipBias`).
+- **Ranged shots (`RANGED` in `src/sim/catalog.js`):** fireball, iceball, lightning, bow, crossbow and revolver. They are real projectiles that fly, drop and can be blocked by a shield (no shield wear), parried or swatted back. Arrows barely scratch anything harder than leather. Shots cost 6 stamina.
+- **Bleeding:** cuts and piercing hits of 3 or more damage open a wound that bleeds health over time. It clots on its own (`BLEED` in `src/sim/world.js`).
 - **Hitboxes:** bodies collide limb against limb (capsules for arms, legs, torso and head), plus the shield and weapon. There is no ground circle. Press D to see the colliders.
+- **Blood (web/blood.js, view only):** blood sprays along the blow, drips from the wound while the fighter bleeds, and leaves splats on the sand. Skin and hose darken as the wounds add up.
+- **Fighters (web/fighter.js):** original procedural models: bare, muscled torsos (painted relief, not a borrowed mesh), coloured hose, a sash with cloth hanging fore and aft, and helmets and armour drawn over the top. Metal reflects a baked studio environment.
 - **Combat effects (web/fx.js, view only):** slash trails in the blade's metal or enchantment colour, hit flashes and cut marks (sparks when armour held), shockwave rings on blocks, a star on parries, and clash bursts when blades meet.
 - **Arenas:** the painted ring is only on Dust Coliseum.
 
 ## Sound (web/sound.js)
 
-All sounds are synthesized in the browser with WebAudio, so there are no audio files: hits, clangs on metal, shield blocks, swing whooshes, knockdowns, shield breaks and the KO. Browsers only start audio after the first click or key press. M mutes.
+Recorded takes in `web/sfx/` play where they exist: kicks, weapon hits, shield blocks, parries and shield breaks (`kick1.ogg`, `hit2.ogg` and so on). That folder is local only and gitignored, so a fresh clone falls back to sounds synthesized in the browser with WebAudio. Everything else is always synthesized: clangs on metal, swing whooshes, shots, knockdowns and the KO. Browsers only start audio after the first click or key press. M mutes.
 
 ## Website (docs/, tools/build-site.js)
 

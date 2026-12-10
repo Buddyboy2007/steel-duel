@@ -43,7 +43,9 @@ export const RULES_API_VERSION = 2;
  * @property {number} speed             current ground speed m/s
  *
  * @typedef {Object} Impact             one contact the engine detected
- * @property {'weapon'|'kick'|'punch'|'shove'|'bash'|'throw'|'wall'} kind
+ * @property {'weapon'|'projectile'|'kick'|'punch'|'shove'|'bash'|'throw'|'wall'} kind
+ * @property {Object} [projectile]   RANGED entry for kind==='projectile' (catalog.js): speed, dmg, mass, effect
+ * @property {boolean} [reflected]    projectile was swatted back at its shooter
  * @property {FighterView} attacker
  * @property {FighterView} defender
  * @property {Object|null} weapon       WEAPONS entry for kind==='weapon' (see src/sim/catalog.js)
@@ -73,7 +75,7 @@ export const RULES_API_VERSION = 2;
  * @property {string} [note]            short human text for the event log
  *
  * @typedef {Object} Action             what an agent is trying to start
- * @property {'attack'|'feint'|'counter'|'kick'|'punch'|'shove'|'bash'|'grapple'|'evade'|'roll'|'throw'|'break'} kind
+ * @property {'attack'|'feint'|'counter'|'kick'|'punch'|'shove'|'bash'|'grapple'|'evade'|'slip'|'roll'|'shoot'|'throw'|'break'} kind
  * @property {Object} [weapon]          WEAPONS entry
  *
  * The rules object (default export of src/rules/index.js) must provide:

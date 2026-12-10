@@ -1,8 +1,9 @@
 // A fighter on screen: a posable humanoid built from primitives. The shape of the body, the
 // weapon and the shield all come straight from the sim's pose (computePose), so what you see is
-// where the colliders are. Same body size for every ancestry; ancestry only adds ears, tusks,
+// where the colliders are. Ancestry sets the frame (pose.js scales height and breadth) and adds ears, tusks,
 // a beard, a snout or a tail. Inspiration only recolours cloth, helm and shield art.
 import * as THREE from 'three';
+const BLOOD_STAIN = new THREE.Color('#4a0a07');
 import { POTIONS } from '../src/sim/potions.js';
 import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS } from '../src/sim/catalog.js';
 import { shieldTexture } from './arena.js';
@@ -51,9 +52,51 @@ const calfG = lathe((t) => 0.6 + 0.12 * (t + 0.5) + bump(t, 0.12, 0.2, 0.3));
 const greaveG = lathe((t) => calfR(t) + bump(t, -0.45, 0.06, 0.04));
 function calfR(t) { return 0.6 + 0.12 * (t + 0.5) + bump(t, 0.12, 0.2, 0.3); }
 const torsoG = lathe(torsoR), plateG = lathe(plateR), beltG = lathe(() => 1, 2, 24);   // unit cylinder for the sash
+// The bare torso: same lathe, turned half round so the texture's centre (u 0.5) faces forward instead of its seam.
+const bareTorsoG = lathe(torsoR, 26, 32).rotateY(Math.PI);
+
+// Muscle relief painted procedurally (original, no borrowed art): a bump map and a matching shade map for the
+// chest piece (pecs, breastbone, upper abs, shoulder blades) and the belly piece (abs, navel, obliques, spine).
+// Canvas x is round the body (128 = front centre, 0/256 = spine); canvas y is top-down along the part.
+const muscleCache = {};
+function muscleTex(part) {
+  if (muscleCache[part]) return muscleCache[part];
+  const draw = (g, tone) => {
+    const N = 256, mid = 128;
+    const base = tone ? 230 : 128, hi = (k) => `rgba(255,255,255,${(tone ? 0.25 : 0.55) * k})`, lo = (k) => `rgba(${tone ? '60,25,10' : '0,0,0'},${(tone ? 0.45 : 0.6) * k})`;
+    g.fillStyle = `rgb(${base},${base},${base})`; g.fillRect(0, 0, N, N);
+    const blob = (x, y, rx, ry, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, 1); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.save(); g.translate(x, y); g.scale(rx, ry); g.translate(-x, -y); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 1, 0, Math.PI * 2); g.fill(); g.restore(); };
+    const groove = (pts, w, k) => { g.save(); g.filter = 'blur(3px)'; g.strokeStyle = lo(k); g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(...pts[0]); for (let i = 1; i < pts.length; i += 2) g.quadraticCurveTo(...pts[i], ...pts[i + 1]); g.stroke(); g.restore(); };
+    if (part === 'chest') {
+      // two pectoral slabs, their lower edge, the breastbone between, upper abs below; blades and spine behind
+      for (const sx of [-1, 1]) {
+        blob(mid + sx * 30, 120, 40, 34, hi(1));
+        groove([[mid + sx * 4, 170], [mid + sx * 34, 178], [mid + sx * 62, 138]], 7, 1);
+        blob(mid + sx * 64, 70, 22, 40, hi(0.7));                               // front deltoid where the arm meets
+        blob(mid + sx * 14, 214, 12, 14, hi(0.8)); groove([[mid + sx * 2, 230], [mid + sx * 14, 234], [mid + sx * 26, 230]], 4, 0.7);
+        blob(sx < 0 ? 40 : 216, 120, 30, 40, hi(0.6));                          // shoulder blades
+        groove([[mid + sx * 70, 170], [mid + sx * 78, 220], [mid + sx * 74, 256]], 5, 0.5);   // lats
+      }
+      groove([[mid, 60], [mid, 160], [mid, 256]], 5, 0.9);
+      groove([[2, 40], [2, 150], [2, 256]], 6, 0.8); groove([[254, 40], [254, 150], [254, 256]], 6, 0.8);
+    } else {
+      // abs in three rows, navel, the V of the obliques toward the hips, and the spine groove
+      for (const sx of [-1, 1]) for (const [y, h] of [[20, 26], [72, 26], [124, 24]]) { blob(mid + sx * 15, y + h / 2, 13, h / 2 + 3, hi(0.9)); groove([[mid + sx * 2, y + h + 6], [mid + sx * 15, y + h + 10], [mid + sx * 28, y + h + 6]], 4, 0.7); }
+      for (const sx of [-1, 1]) { groove([[mid + sx * 52, 40], [mid + sx * 40, 170], [mid + sx * 14, 250]], 6, 0.8); blob(mid + sx * 60, 110, 18, 60, hi(0.6)); }
+      groove([[mid, 0], [mid, 90], [mid, 170]], 5, 0.9);
+      blob(mid, 188, 5, 7, lo(1)); blob(mid, 188, 5, 7, lo(1));
+      groove([[2, 0], [2, 120], [2, 256]], 6, 0.8); groove([[254, 0], [254, 120], [254, 256]], 6, 0.8);
+    }
+  };
+  const mk = (tone) => { const c = document.createElement('canvas'); c.width = c.height = 256; draw(c.getContext('2d'), tone); const t = new THREE.CanvasTexture(c); if (tone) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  return (muscleCache[part] = { bump: mk(false), tone: mk(true) });
+}
+const bodySkin = (color, part) => { const t = muscleTex(part); const m = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, map: t.tone, bumpMap: t.bump, bumpScale: 2.2 }); return m; };
 
 // Place a unit cylinder-like mesh between two points. rx/rz scale the cross-section; with a
 // forward vector the cross-section keeps its orientation (needed for flattened torso and blades).
+// Breadth of the fighter being drawn (ancestry frame w): fattens limbs and torso to match its hit volumes.
+let RW = 1;
 function place(mesh, a, b, rx, rz = rx, fwd = null) {
   _a.fromArray(a); _b.fromArray(b); _d.subVectors(_b, _a); const L = _d.length() || 1e-4; _d.divideScalar(L);
   mesh.position.copy(_a).addScaledVector(_d.set(_d.x, _d.y, _d.z), L * 0.5);
@@ -62,9 +105,9 @@ function place(mesh, a, b, rx, rz = rx, fwd = null) {
     _z.copy(fwd).addScaledVector(_d, -fwd.dot(_d)); if (_z.lengthSq() < 1e-6) _z.set(0, 0, 1).addScaledVector(_d, -_d.z); _z.normalize();
     _x.crossVectors(_d, _z).normalize(); _m.makeBasis(_x, _d, _z); mesh.quaternion.setFromRotationMatrix(_m);
   } else mesh.quaternion.setFromUnitVectors(Y, _d);
-  mesh.scale.set(rx, L, rz);
+  mesh.scale.set(rx * RW, L, rz * RW);
 }
-function dot3(mesh, p, r) { mesh.position.fromArray(p); mesh.scale.setScalar(r); }
+function dot3(mesh, p, r) { mesh.position.fromArray(p); mesh.scale.setScalar(r * RW); }
 function orient(obj, p, fwd, up = Y) { obj.position.fromArray(p); _x.crossVectors(up, fwd).normalize(); _z.copy(fwd); _m.makeBasis(_x, _d.crossVectors(_z, _x).normalize(), _z); obj.quaternion.setFromRotationMatrix(_m); }
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: o.rough ?? 0.85, metalness: o.metal ?? 0, emissive: o.emissive ?? '#000000', side: o.side ?? THREE.FrontSide, map: o.map ?? null });
@@ -110,7 +153,10 @@ export class FighterView {
     this.anc = anc; this.ins = ins;
     const [p0, p1, p2] = ins.palette;
     this.mats = {
-      skin: mat(anc.look.skin, { rough: 0.7 }), cloth: mat(p0, { rough: 0.95 }), trim: mat(identity ? team : p1, { rough: 0.8 }), trouser: mat(new THREE.Color(p2).lerp(new THREE.Color('#1a1613'), 0.55), { rough: 0.95 }),
+      skin: mat(anc.look.skin, { rough: 0.7 }), cloth: mat(p0, { rough: 0.95 }), trim: mat(identity ? team : p1, { rough: 0.8 }),
+      // coloured hose: woollen leggings in the fighter's own colour, a touch dusty
+      trouser: mat(new THREE.Color(team).lerp(new THREE.Color(p0), 0.25).lerp(new THREE.Color('#2a2018'), 0.18), { rough: 0.92 }),
+      chestSkin: bodySkin(anc.look.skin, 'chest'), bellySkin: bodySkin(anc.look.skin, 'belly'),
       boot: mat('#2b211a', { rough: 0.9 }), wood: mat('#6b5136', { rough: 0.9 }), steel: shiny('#b7bcc2', { metal: 0.9, rough: 0.28 }), grip: mat('#33261b', { rough: 0.95 }),
       hair: mat(anc.id === 'dwarf' ? '#9b5a2c' : anc.id === 'elf' ? '#d9cfa6' : '#3a2a1e', { rough: 0.95 }), bone: mat('#e6ddc4', { rough: 0.6 }), dark: mat('#17120f', { rough: 0.4 }),
     };
@@ -120,12 +166,14 @@ export class FighterView {
 
     const add = (geo, m, name) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = false; if (name) this[name] = o; this.g.add(o); return o; };
     // body
-    add(torsoG, this.mats.cloth, 'waist'); add(torsoG, this.mats.cloth, 'chest'); add(cyl, this.mats.skin, 'neck'); add(sph, this.mats.skin, 'head');
+    // bare-chested: the torso is skin with muscle relief; armour, when worn, goes over it
+    add(bareTorsoG, this.mats.bellySkin, 'waist'); add(bareTorsoG, this.mats.chestSkin, 'chest'); add(cyl, this.mats.skin, 'neck'); add(sph, this.mats.skin, 'head');
     // the belt is a sash in the colours of the historic empire tied to the AI's flag (cosmetic only)
     const emp = identity ? empireFor(identity.flag) : null;
     add(beltG, emp ? sashMaterial(emp.sash) : this.mats.trim, 'belt');   // a sash wrapped round the waist, not a box
+    add(box, this.mats.cloth, 'flapF'); add(box, this.mats.cloth, 'flapB');   // a cloth hanging fore and aft from the sash
     for (const s of ['L', 'R']) {
-      add(upperArmG, this.mats.cloth, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); add(sph, this.mats.skin, `hand${s}`); add(sph, this.mats.cloth, `shoulder${s}`);
+      add(upperArmG, this.mats.skin, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); add(sph, this.mats.skin, `hand${s}`); add(sph, this.mats.skin, `shoulder${s}`);
       add(thighG, this.mats.trouser, `thigh${s}`); add(calfG, this.mats.trouser, `shin${s}`); add(box, this.mats.boot, `foot${s}`); add(sph, this.mats.trouser, `knee${s}`);
     }
     // no chest tabard: the flat plane stuck out of the torso, so the team colour and flag live on the sash and name tag
@@ -425,6 +473,7 @@ export class FighterView {
 
   // pose: { joints, weapon, shield } already interpolated, world space. snap: sim snapshot of this fighter. t: seconds.
   apply(pose, snap, time, dt) {
+    RW = this.anc?.body?.w ?? 1;
     // A ragdoll pose (pose.rag) brings its own trunk and head frames; otherwise both follow the sim's yaw.
     const J = pose.joints, fwd = pose.fwd ? _f.fromArray(pose.fwd).clone() : _f.set(Math.sin(snap.yaw), 0, Math.cos(snap.yaw)).clone();
     const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -441,6 +490,12 @@ export class FighterView {
     place(this.neck, J.neck, J.head, 0.05);
     dot3(this.head, J.head, 0.113); this.head.scale.set(0.108, 0.125, 0.12); this.head.quaternion.copy(hq);
     const bp = lerp(J.pelvis, J.neck, 0.12); place(this.belt, [bp[0], bp[1], bp[2]], [bp[0], bp[1] + 0.07, bp[2]], 0.175, 0.14, fwd);
+    for (const [fl, k] of [[this.flapF, 1], [this.flapB, -1]]) {
+      const o = (0.135 * RW) * k, top = [bp[0] + fwd.x * o, bp[1] + 0.02, bp[2] + fwd.z * o];
+      // hangs along the trunk (pelvis away from neck), so it lies right on a fallen body too
+      const dn = [J.pelvis[0] - J.neck[0], J.pelvis[1] - J.neck[1], J.pelvis[2] - J.neck[2]], dl = Math.hypot(...dn) || 1;
+      place(fl, top, [top[0] + dn[0] / dl * 0.24 + fwd.x * 0.03 * k, top[1] + dn[1] / dl * 0.24, top[2] + dn[2] / dl * 0.24 + fwd.z * 0.03 * k], 0.15, 0.012, fwd);
+    }
     for (const s of ['L', 'R']) {
       place(this[`uarm${s}`], J[`shoulder${s}`], J[`elbow${s}`], 0.06); place(this[`farm${s}`], J[`elbow${s}`], J[`hand${s}`], 0.047);
       dot3(this[`hand${s}`], J[`hand${s}`], this.loadout.weapon === 'unarmed' ? 0.058 : 0.05); dot3(this[`shoulder${s}`], J[`shoulder${s}`], 0.07);
@@ -542,13 +597,19 @@ export class FighterView {
       m.metalness = m.userData.metal * (0.4 + 0.6 * c); m.roughness = Math.min(1, m.userData.rough + (1 - c) * 0.45);
       const vis = c > 0.001; for (const o of this.armor[slot]) o.visible = vis;
     }
+    // blood on the body: skin and cloth darken toward dried red as the wounds add up (stain 0..1, set by main.js)
+    const stain = this.stain ?? 0;
+    if (stain !== this._stainShown) {
+      this._stainShown = stain;
+      for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.trouser]) { m.userData.base0 ??= m.color.clone(); m.color.copy(m.userData.base0).lerp(BLOOD_STAIN, stain * 0.42); }
+    }
     // hit flash decays
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
     const k = this.flashT > 0 ? this.flashT / (this.flashDur || 0.2) : 0;
     // a burning fighter flickers orange, a chilled one glows a cold blue, under any hit flash
     const st = snap.burning ? STATUS_BURN : snap.chilled ? STATUS_CHILL : null;
     const sk = st ? (snap.burning ? 0.22 + 0.16 * Math.sin(time * 23) * Math.sin(time * 7.3) : 0.2) : 0;
-    for (const m of [this.mats.skin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) {
+    for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) {
       if (!m.emissive) continue;
       m.emissive.copy(this.flashColor).multiplyScalar(k * 0.9);
       if (st) m.emissive.r += st.r * sk, m.emissive.g += st.g * sk, m.emissive.b += st.b * sk;

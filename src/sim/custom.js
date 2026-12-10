@@ -5,7 +5,7 @@
 // roster id (chatgpt, gemini, grok, claude, codex, ...) and names the fighter.
 // Any gear left out is the fighter's own pick (the fair default). Gear that is set is a TEST
 // PRESET: it is forced, recorded as forced in the picks, and labelled that way on screen.
-import { WEAPONS, SHIELDS, BLADES, ELEMENTS } from './catalog.js';
+import { WEAPONS, SHIELDS, BLADES, ELEMENTS, RANGED, ANCESTRIES } from './catalog.js';
 import { PERSONALITIES } from '../agents/reactive.js';
 import { makeRng } from './rng.js';
 import { ROSTER, ROSTER_BY_ID, identityOf } from './roster.js';
@@ -15,7 +15,7 @@ import { ROSTER, ROSTER_BY_ID, identityOf } from './roster.js';
 // The fight engine (src/agents/reactive.js) pilots every fighter; the intro card says that.
 export const AI_IDS = ROSTER.map((r) => r.id);
 
-const GEAR_KEYS = ['weapon', 'shield', 'blade', 'element', 'armor'];
+const GEAR_KEYS = ['weapon', 'shield', 'blade', 'element', 'ranged', 'ancestry', 'armor'];
 const SLOTS = ['head', 'torso', 'legs'];
 
 // Clean one corner: unknown ids are dropped (the fighter picks instead), and the hand rule is applied
@@ -33,6 +33,8 @@ export function cleanCorner(c = {}, fallbackAi = 'claude') {
   if (gear.weapon && WEAPONS[gear.weapon].hands === 2) gear.shield = 'none';
   if (BLADES[g.blade]) gear.blade = g.blade;
   if (ELEMENTS[g.element]) gear.element = g.element;
+  if (RANGED[g.ranged]) gear.ranged = g.ranged;
+  if (ANCESTRIES[g.ancestry]) gear.ancestry = g.ancestry;   // frame size: a test preset like the rest
   if (g.armor && typeof g.armor === 'object') {
     const armor = {};
     for (const slot of SLOTS) if (slot in g.armor) armor[slot] = g.armor[slot] || null;

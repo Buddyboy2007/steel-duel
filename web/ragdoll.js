@@ -143,7 +143,7 @@ export class Ragdoll {
     this.clock += dt;
     const due = Math.floor(this.clock / H + 1e-6);
     let n = 0;
-    while (this.steps < due && n++ < 480) { this.steps++; this.step(obstacles); }
+    while (!this.asleep && this.steps < due && n++ < 480) { this.steps++; this.step(obstacles); }
     if (this.steps < due) { this.steps = due; this.clock = due * H; }   // a very long hitch: drop the backlog
   }
 
