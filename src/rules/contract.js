@@ -75,7 +75,7 @@ export const RULES_API_VERSION = 2;
  * @property {string} [note]            short human text for the event log
  *
  * @typedef {Object} Action             what an agent is trying to start
- * @property {'attack'|'feint'|'counter'|'kick'|'punch'|'shove'|'bash'|'grapple'|'evade'|'slip'|'roll'|'shoot'|'throw'|'break'} kind
+ * @property {'attack'|'feint'|'counter'|'kick'|'punch'|'shove'|'bash'|'grapple'|'evade'|'slip'|'roll'|'shoot'|'throw'|'break'|'escape'} kind
  * @property {Object} [weapon]          WEAPONS entry
  *
  * The rules object (default export of src/rules/index.js) must provide:

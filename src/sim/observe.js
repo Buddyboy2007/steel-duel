@@ -38,7 +38,7 @@ export function buildObservation(world, i) {
       counterOpen: me.counterUntil >= world.t ? round(me.counterUntil - world.t, 100) : 0,
       rollOpen: (me.rollOpenUntil ?? -1) >= world.t ? round(me.rollOpenUntil - world.t, 100) : 0,
       heaveIn: round(Math.max(0, (me.heaveReadyAt ?? 0) - world.t), 10),   // seconds until a long weapon's power shove is ready
-      clinch: me.clinch ? { role: me.clinch.role, t: round(me.clinch.t, 100), choice: me.clinch.choice } : null,
+      clinch: me.clinch ? { role: me.clinch.role, mode: me.clinch.mode ?? 'clinch', t: round(me.clinch.t, 100), choice: me.clinch.choice, tries: me.clinch.tries ?? 0 } : null,
       loadout: me.loadout, profile: me.profile, frame: frameOf(me.loadout), reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
       shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
       weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, range: weaponRange(me.loadout.weapon),

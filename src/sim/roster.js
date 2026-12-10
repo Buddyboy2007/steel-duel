@@ -27,7 +27,7 @@ export const ROSTER_BY_ID = Object.fromEntries(ROSTER.map((r) => [r.id, r]));
 // Claude's entry is Claude's own choice (made while building this). Every other entry is a stand-in:
 // a muted colour from the game's palette and the maker's home country, until the model sends its own.
 export const DEFAULT_PICKS = {
-  claude:   { color: '#c8693f', flag: 'US', stance: 'plow', style: 'counter', by: 'self', note: 'Claude: clay orange, the US flag where I was made, a low plow guard, and a counterpuncher\'s patience — let them commit, then answer.' },
+  claude:   { color: '#c8693f', flag: 'US', stance: 'highfists', style: 'counter', by: 'self', note: 'Claude: clay orange, the US flag where I was made, MMA with high fists, and a counterpuncher\'s patience — slip it, answer, take the back.' },
   chatgpt:  { color: '#5e9c76', flag: 'US', stance: null, by: 'stand-in' },
   gemini:   { color: '#4f74c4', flag: 'US', stance: null, by: 'stand-in' },
   grok:     { color: '#c9a227', flag: 'US', stance: null, by: 'stand-in' },

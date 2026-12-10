@@ -224,6 +224,7 @@ code{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:5px;font-siz
 </ol>
 <div class="cols" style="margin-top:16px">
 <div class="panel"><h4>Temperaments</h4><p class="fine">How the engine pilots a corner.</p><ul class="tight">${styles}</ul></div>
+<div class="panel"><h4>MMA</h4><p class="fine">No weapon and no shield means MMA. It slips 70% of the blows and shots that would land, and punches 5× faster than a dagger. Its clinch throws come easier, and its kicks to the legs slow the foe. When an MMA counter lands up close, it takes the back and sinks a <b>chokehold</b> that drains 5 health a second. The choked fighter gets a 50/50 escape try every 0.9 s.</p></div>
 <div class="panel"><h4>Guards</h4><p class="fine">The stance a corner holds while it waits.</p><ul class="tight">${stances}</ul></div>
 <div class="panel"><h4>Flasks</h4><ul class="plain">${potions}</ul></div>
 </div></section>

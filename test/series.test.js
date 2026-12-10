@@ -9,7 +9,8 @@ import { buildFeed, FEED_VERSION } from '../src/sim/feed.js';
 import { v } from '../src/sim/math.js';
 import rules from '../src/rules/index.js';
 
-const DEF = { ancestry: 'human', inspiration: 'viking', weapon: 'unarmed', shield: 'none', armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
+const DEF = { ancestry: 'human', inspiration: 'viking', weapon: 'knuckles', shield: 'none',   // not bare fists: those are MMA and slip 70%
+  armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
 const ATT = { ancestry: 'human', inspiration: 'rome', weapon: 'mace', shield: 'none', armor: { head: null, torso: null, legs: null } };
 const still = { move: [0, 0], face: 'opponent', guard: [0, 0], shield: 'up', action: null };
 

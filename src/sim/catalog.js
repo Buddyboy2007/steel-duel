@@ -18,7 +18,7 @@ export const GEAR_BUDGET = null;   // no limit: fighters pick gear freely. cost 
 // rest can be marked planned: true until they have poses and tests.
 // Melee only. There is deliberately no bow, crossbow, firearm, thrown or wand category.
 export const WEAPON_CATEGORIES = {
-  unarmed: { name: 'Unarmed',           one: 'unarmed',      planned: false },
+  unarmed: { name: 'MMA',               one: 'MMA',          planned: false },
   dagger:  { name: 'Daggers',           one: 'dagger',       planned: false },
   fist:    { name: 'Fist weapons',      one: 'fist weapon',  planned: false },
   sword:   { name: 'Swords',            one: 'sword',        planned: false },
@@ -32,7 +32,7 @@ export const WEAPONS = {
   dagger:    { id: 'dagger',    name: 'Hearth dagger', category: 'dagger',  hands: 1, length: 0.34, reachArm: 0.46, gripSpan: 0,    butt: 0,    mass: 0.5, windup: 0.18, recovery: 0.20, swingSpeed: 14,  damage: { pierce: 1.0, cut: 0.6, blunt: 0.1 }, armorBite: 0.30, cost: 1, look: 'blade' },
   knuckles:  { id: 'knuckles',  name: 'Bound knuckles', category: 'fist',   hands: 1, length: 0.14, reachArm: 0.58, gripSpan: 0,    butt: 0,    mass: 0.5, windup: 0.20, recovery: 0.22, swingSpeed: 13,  damage: { blunt: 0.7, cut: 0.15 }, armorBite: 0.25, cost: 1, look: 'fist' },
   staff:     { id: 'staff',     name: 'Ash quarterstaff', category: 'staff', hands: 2, length: 1.55, reachArm: 0.40, gripSpan: 0.55, butt: 0.55, mass: 1.8, windup: 0.34, recovery: 0.34, swingSpeed: 11,  damage: { blunt: 0.9, pierce: 0.2 }, armorBite: 0.35, cost: 2, look: 'staff' },
-  unarmed:   { id: 'unarmed',   name: 'Fists', category: 'unarmed',          hands: 1, length: 0.10, reachArm: 0.58, gripSpan: 0,    butt: 0,    mass: 0.0, windup: 0.20, recovery: 0.22, swingSpeed: 13,  damage: { blunt: 0.35 }, armorBite: 0.0, cost: 0, look: 'fist' },
+  unarmed:   { id: 'unarmed',   name: 'MMA',   category: 'unarmed',          hands: 1, length: 0.10, reachArm: 0.58, gripSpan: 0,    butt: 0,    mass: 0.0, windup: 0.20, recovery: 0.22, swingSpeed: 13,  damage: { blunt: 0.35 }, armorBite: 0.0, cost: 0, look: 'fist' },
   hatchet:   { id: 'hatchet',   name: 'Hatchet', category: 'axe',        hands: 1, length: 0.50, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 0.9, windup: 0.36, recovery: 0.38, swingSpeed: 10.5, damage: { cut: 0.85, blunt: 0.3 }, armorBite: 0.4, cost: 1, look: 'axe',
                parryEase: 3, parriedMul: 1.8 },   // short, telegraphed chop: easy to read and parry, and a parried hatchet is left hanging
   sword:     { id: 'sword',     name: 'Arming sword', category: 'sword',   hands: 1, length: 0.92, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.2, windup: 0.30, recovery: 0.30, swingSpeed: 12,  damage: { cut: 1.0, pierce: 1.0, blunt: 0.25 }, armorBite: 0.25, cost: 2, look: 'blade' },
@@ -276,7 +276,7 @@ export function weaponCard(id, rules) {
 export function classLabel(id) {
   const w = WEAPONS[id];
   if (!w) return '';
-  if (w.category === 'unarmed') return 'Unarmed';
+  if (w.category === 'unarmed') return 'MMA (no weapon, no shield)';
   const c = WEAPON_CATEGORIES[w.category]?.one ?? w.category;
   return `${w.hands === 2 ? 'Two-handed' : 'One-handed'} ${c}`;
 }
@@ -294,3 +294,16 @@ export function shieldCard(id) {
 export function weaponTable(rules) {
   return Object.keys(WEAPONS).map((id) => weaponCard(id, rules));
 }
+
+// ---- MMA: no weapon and no shield (the 'unarmed' weapon with shield 'none') ----------------------------
+// A fighter who brings nothing but their hands fights as a mixed martial artist (user spec):
+//  - slips MMA.dodge (70%) of the blows, kicks and shots that would land on the body, if not tied up or down;
+//  - boxes MMA.speed (5x) faster than the lightest real weapon (windup, swing and recovery all divided);
+//  - wins clinches more easily (MMA.clinch added to the throw contest) and kicks at the legs (MMA.hobble);
+//  - and only MMA has the chokehold: an MMA counter that lands up close (inside MMA.chokeRange) takes the back
+//    and chokes, draining MMA.chokeDrain health a second until the foe escapes. Every escape attempt is a coin
+//    flip (MMA.escape = 0.5), one attempt every MMA.tryGap seconds.
+export const MMA = { dodge: 0.7, speed: 5, clinch: 0.35, hobble: { dur: 2.5, moveMul: 0.75 }, chokeRange: 1.3, chokeDrain: 5, chokeStamina: 6, escape: 0.5, tryGap: 0.9, escapeCost: 5 };
+export const isMMA = (lo) => lo?.weapon === 'unarmed' && (lo.shield ?? 'none') === 'none';
+// the lightest real weapon (by mass, then quickest windup): the yardstick MMA's hands are 5x faster than
+export const LIGHTEST_WEAPON = Object.values(WEAPONS).filter((w) => w.id !== 'unarmed').sort((a, b) => a.mass - b.mass || a.windup - b.windup)[0].id;

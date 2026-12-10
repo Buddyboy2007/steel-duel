@@ -46,7 +46,7 @@ function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) 
 // Recorded effects from web/sfx/ (local only, kept out of the public repo). Each name has a few takes, picked
 // at random with a small pitch spread so repeats do not sound canned. If a file is missing (the public site), the
 // synthesized effect below plays instead.
-const SAMPLES = { kick: 3, hit: 3, block: 2, parry: 1, break: 1 };
+const SAMPLES = { kick: 3, hit: 3, block: 2, parry: 1, break: 1, mmapunch: 3, mmaheavy: 3, shot: 10 };
 const buffers = {};
 let loading = false;
 function loadSamples() {
@@ -76,6 +76,9 @@ addEventListener('pointerdown', () => { ensure(); loadSamples(); }, { once: true
 export const sfx = {
   // a kick, punch or shield bash landing on the body
   kick() { if (!sample('kick', 0.85)) this.hit(8); },
+  // MMA: a bare-fist punch landing, and the heavy ones (kicks, grapples, throws, the choke going on)
+  mmaPunch() { if (!sample('mmapunch', 0.9, 0.08)) this.kick(); },
+  mmaHeavy() { if (!sample('mmaheavy', 0.95, 0.05)) this.kick(); },
   // steel meeting steel: a weapon blocked on a weapon
   weaponClash() { if (!sample('hit', 0.8, 0.1)) this.clang(); },
   // a blow on a raised shield
@@ -103,6 +106,7 @@ export const sfx = {
   break() { burst({ dur: 0.45, freq: 1800, q: 1.5, vol: 0.5, sweep: 0.25 }); },
   // a ranged shot leaving: each kind its own sound
   shot(kind) {
+    if (sample('shot', 0.8, 0.07)) return;   // recorded launch takes when present
     switch (kind) {
       case 'fireball': burst({ dur: 0.45, freq: 260, q: 0.6, vol: 0.4, sweep: 2.2, attack: 0.05 }); tone({ f0: 90, f1: 60, dur: 0.4, vol: 0.18 }); break;
       case 'iceball': burst({ dur: 0.3, freq: 4200, q: 3, vol: 0.22, sweep: 0.5 }); tone({ f0: 1400, f1: 900, dur: 0.25, vol: 0.06, type: 'triangle' }); break;

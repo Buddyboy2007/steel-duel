@@ -272,7 +272,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const weapon = force.weapon ?? pool[Math.floor(rng.range(0, Math.min(3, pool.length)))];
     const w = WEAPONS[weapon];
     let shield = force.shield ?? 'none';
-    if (force.shield === undefined && w.hands === 1) shield = build?.shield ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
+    // no weapon means no shield either: fists alone fight as MMA
+    if (force.shield === undefined && w.hands === 1 && weapon !== 'unarmed') shield = build?.shield ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
     const foeW = ctx.opponent?.force?.weapon ? WEAPONS[ctx.opponent.force.weapon] : null;
     const oppBlunt = !!foeW && (foeW.damage.blunt ?? 0) > 1;
     const W = {
@@ -341,7 +342,10 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const lo = { weapon, shield };
     const asked = force.stance ?? ctx.prefs?.stance ?? null;
     let stance = null;
+    // a fist guard asked for with a weapon in hand falls back to the build's armed guard (Claude: plow when handed a sword)
+    const armed = !force.stance && asked && !stanceFits(asked, lo) && build?.armedStance && stanceFits(build.armedStance, lo) ? build.armedStance : null;
     if (asked && stanceFits(asked, lo)) { stance = asked; why.stance = force.stance ? `forced ${asked}` : `${asked}: the corner's own pick`; }
+    else if (armed) { stance = armed; why.stance = `${armed}: the corner's guard when armed`; }
     else {
       const base = P.stances ?? STANCE_TASTE[personality] ?? STANCE_TASTE.duelist;
       const taste = build?.stance ? { ...base, [build.stance]: (base[build.stance] ?? 0.1) + 0.7 } : base;
@@ -483,6 +487,12 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const reactRate = (mem.oppReacted + 1) / (mem.windupsWatched + 3);
 
     // --- clinch: throw if I'm the fresher one, else try to break
+    if (me.state === 'clinch' && me.clinch.mode === 'choke') {
+      // choked: fight the arm every chance (each try is a coin flip); choking: squeeze and hold on
+      if (me.clinch.role === 'choked') { out.action = { kind: 'escape' }; out.intent = 'escape the choke'; out.reason = `attempt ${me.clinch.tries + 1}: half a chance each time`; }
+      else { out.intent = 'choke'; out.reason = 'back taken, arm under the chin'; }
+      return out;
+    }
     if (me.state === 'clinch') {
       const oppStam = { fresh: 0.8, winded: 0.45, exhausted: 0.15 }[opp.staminaBucket];
       if (me.clinch.t > 0.2 + rng.range(0, 0.25) && !me.clinch.choice) {
@@ -758,16 +768,17 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     }
     if (d < closeAt && stam > 0.2) {
       const cb = P.close, longCramp = R.cls === 'long' ? (jammedNow ? 0.9 : 0.5) : 0;
+      const mma = me.weapon.id === 'unarmed' && !(me.shield.radius > 0);   // MMA: the clinch and the leg kick are home
       const wname = me.weapon.name.toLowerCase();
       const opts = [
         [{ kind: 'shove' }, (cb.shove ?? 0) + 0.4 + longCramp + (oppNearWall ? 0.6 : 0) + (me.weapon.hands === 2 ? 0.3 : 0), oppNearWall ? 'shove them into the fence' : longCramp ? `shove them back out to ${wname} range` : 'make space'],
-        [{ kind: 'grapple' }, (cb.grapple ?? 0) + P.grapple * (turtle ? 1.4 : 0.8) + (opp.staminaBucket !== 'fresh' ? 0.3 : 0), turtle ? 'they turtle — grab them' : 'clinch up close'],
-        [{ kind: 'kick' }, (cb.kick ?? 0) + 0.35 + longCramp + (opp.shield.radius > 0 ? 0.2 : 0), longCramp ? `too close for the ${wname} — kick` : 'kick to break their stance'],
+        [{ kind: 'grapple' }, (cb.grapple ?? 0) + P.grapple * (turtle ? 1.4 : 0.8) + (opp.staminaBucket !== 'fresh' ? 0.3 : 0) + (mma ? 0.7 : 0), turtle ? 'they turtle — grab them' : mma ? 'shoot for the takedown' : 'clinch up close'],
+        [{ kind: 'kick' }, (cb.kick ?? 0) + 0.35 + longCramp + (opp.shield.radius > 0 ? 0.2 : 0) + (mma ? 0.6 : 0), longCramp ? `too close for the ${wname} — kick` : mma ? 'chop the lead leg' : 'kick to break their stance'],
         [{ kind: 'evade', dir: [mem.strafe * 0.4, -1] }, (cb.step ?? 0) + (R.cls === 'long' ? 0.6 + longCramp * 0.5 : R.cls === 'medium' ? 0.2 : -0.4), `too close for my ${wname} — step out`],
       ];
       if (me.shield.radius > 0) opts.push([{ kind: 'bash' }, (cb.bash ?? 0) + 0.55 + longCramp + (turtle ? 0.3 : 0), longCramp ? 'too close to swing — bash with the shield' : 'shield bash at close range']);
       const [a, why] = rng.weighted(opts.map(([a, u, why]) => [[a, why], Math.max(0.01, u) ** 2]));
-      const chance = R.cls === 'long' && d < R.crowded ? 0.92 : R.cls === 'short' ? (P.closeChance + P.aggression * 0.3) * 0.4 : P.closeChance + P.aggression * 0.3;
+      const chance = mma ? 0.5 + P.aggression * 0.2 : R.cls === 'long' && d < R.crowded ? 0.92 : R.cls === 'short' ? (P.closeChance + P.aggression * 0.3) * 0.4 : P.closeChance + P.aggression * 0.3;
       if (rng.chance(chance)) { out.action = a; out.intent = a.kind; out.reason = why; return out; }
       if (jammedNow) { out.move = [mem.strafe * 0.5, -1]; out.intent = 'back out'; out.reason = `no room to swing the ${wname}`; mem.lastGuard = out.guard; return out; }
     }

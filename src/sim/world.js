@@ -2,9 +2,9 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS } from './potions.js';
-import { computePose, bodyToWorld, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
+import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { dirToWorld } from './math.js';
 import { sanitizeOutcome, sanitizeProfile } from '../rules/contract.js';
 
@@ -278,6 +278,11 @@ export class World {
   // `crowded` distance swing slowly (catalog.js weaponRange). Inside `jammed` a long weapon cannot swing at all.
   timings(f, kind, weapon, style, d = 9) {
     const m = f.profile.actionSpeedMul * this.potionMul(f, 'actionMul');
+    if ((kind === 'attack' || kind === 'counter' || kind === 'feint') && isMMA(f.loadout) && weapon.id === 'unarmed') {
+      // MMA boxes 5x faster than the lightest real weapon: its whole timing, divided (the swing at least 3 ticks so it still lands)
+      const t = this.timings(f, kind, WEAPONS[LIGHTEST_WEAPON], style, d);
+      return [t[0] / MMA.speed, Math.max(3 * DT, t[1] / MMA.speed), t[2] / MMA.speed];
+    }
     if (kind === 'attack' || kind === 'counter' || kind === 'feint') {
       const styleMul = { overhead: 1.12, thrust: 0.9, horizontal_r: 1.0, horizontal_l: 1.05, diag_r: 1.0, diag_l: 1.04 }[style] ?? 1;
       const R = weaponRange(weapon.id);
@@ -377,7 +382,32 @@ export class World {
   // ---- potions ---------------------------------------------------------------------
   potionLive(f) { return f.potion?.drunk && this.t < f.potion.until ? POTIONS[f.potion.id] : null; }
   // potion and frost chill multiply together
-  potionMul(f, key) { return (this.potionLive(f)?.[key] ?? 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1); }
+  potionMul(f, key) {
+    return (this.potionLive(f)?.[key] ?? 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1)
+      * (key === 'moveMul' && this.t < (f.hobbleUntil ?? -1) ? MMA.hobble.moveMul : 1);   // legs kicked out from under them
+  }
+
+  // ---- MMA head movement: an MMA fighter slips 70% of what would land on the body ------------------------------
+  // Rolled once per blow or shot (deterministic, the world's own dice). Not while tied up, knocked down or
+  // staggered, nor in the middle of their own committed strike.
+  mmaDodge(def, att, what) {
+    if (!isMMA(def.loadout) || def.state === 'dead' || def.state === 'down' || def.state === 'stagger' || def.state === 'clinch') return false;
+    if (def.state === 'action' && def.action.phase === 'active' && def.action.kind !== 'slip' && def.action.kind !== 'evade') return false;
+    if (this.rng.next() >= MMA.dodge) return false;
+    const toAtt = norm(sub(att.pos, def.pos)), { r: rt } = basis(def.yaw);
+    const side = dot(rt, toAtt) > 0 ? -1 : 1, duck = what === 'high' ? 1 : 0;
+    if (def.state === 'idle') {
+      // the body shows it: a free, instant slip off the line (no stamina, it is their trade)
+      const [windup, active, recovery] = this.timings(def, 'slip', WEAPONS[def.loadout.weapon], null, 1);
+      def.action = { kind: 'slip', phase: 'active', t: 0, dur: active, durs: { windup, active, recovery }, startedAt: this.t, seq: ++def.actionSeq, contact: false, from: weaponPoseLocal(def), dir: [side, duck], made: true, mma: true };
+      def.state = 'action';
+    }
+    def.counterUntil = this.t + COUNTER_WINDOW + 0.25;
+    def.stats.dodged++; def.stats.mmaDodges = (def.stats.mmaDodges ?? 0) + 1;
+    const head = computePose(def).joints.head;
+    this.log('slip', def, { attacker: att.id, dir: [side, duck], at: head, mma: true, what }, `${def.id} ${duck ? 'ducks under' : 'slips'} ${att.id}'s ${what}`);
+    return true;
+  }
 
   // ---- enchantments: a clean body hit (not the haft) from a flaming or frost weapon leaves a status ----------
   elementHit(att, def, haft) {
@@ -509,6 +539,10 @@ export class World {
       }
     }
     if (!bodyHit) return false;
+    if (!p.mmaRolled) {
+      p.mmaRolled = true;   // one roll per shot: slipped, it flies on past
+      if (this.mmaDodge(def, att, `${r.name.toLowerCase()} shot`)) { p.passed = def.id; return false; }
+    }
     const zone = bodyHit.zone, damageType = Object.keys(r.dmg)[0];
     const hp = lerp(a, b, 0.5).map((x) => round(x, 100));
     const { o } = this.impact(att, def, 'projectile', { projectile: r, zone, damageType, speed: len(p.vel), reflected: p.reflected > 0 });
@@ -726,6 +760,10 @@ export class World {
       const parry = blockedBy !== 'none' && this.isParry(def, att);
       const style = a.style;
       a.contact = true;
+      if (hitZone && !a.dodgeRolled) {
+        a.dodgeRolled = true;
+        if (this.mmaDodge(def, att, hitZone === 'head' ? 'high' : `${style.replace('_', ' ')}`)) { a.dodged = true; return true; }   // swing carries on through empty air
+      }
       // where along the blade it happened (for the viewer's sparks; never read by the rules)
       const bd = norm(sub(sb, sa)), cd = first.dist + (first.type === 'shield' ? 0.02 : 0);
       const contactPoint = [0, 1, 2].map((q) => round(gr[q] + bd[q] * cd, 100));
@@ -754,6 +792,12 @@ export class World {
             `${def.id} ${parry ? 'parries' : glancing ? 'turns a glancing blow off the shield rim of' : 'blocks'} ${att.id}'s ${style.replace('_', ' ')} with ${blockedBy} — ${res.stamina} stamina, ${res.health} health, stagger ${res.stagger}s`);
         }
       });
+      // MMA chokehold: a counter that lands up close takes the back and sinks the choke
+      if (hitZone && a.kind === 'counter' && isMMA(att.loadout) && !this.over && att.state === 'action'
+        && def.state !== 'dead' && def.state !== 'down' && len(sub(def.pos, att.pos)) <= MMA.chokeRange) {
+        this.startChoke(att, def);
+        return true;
+      }
       if (att.state === 'action') this.toRecovery(att, poseA);
       return true;
     }
@@ -777,7 +821,10 @@ export class World {
       return len(sub(sphere.center, sh.center)) < sh.radius + sphere.radius + 0.04;
     };
     let zone = null;
-    for (const c of poseD.caps) {
+    const legKick = a.kind === 'kick' && isMMA(att.loadout);
+    // an MMA kick goes for the legs: try them before the torso
+    const caps = legKick ? [...poseD.caps].sort((x, y) => (y.zone === 'legs') - (x.zone === 'legs')) : poseD.caps;
+    for (const c of caps) {
       if (c.zone !== 'torso' && c.zone !== 'legs' && !(a.kind === 'bash' && c.zone === 'arms') && !(a.kind === 'punch' && c.zone === 'head')) continue;
       const d = seg ? segSegDist(seg[0], seg[1], c.a, c.b).d - c.r - 0.06 : pointSegDist(sphere.center, c.a, c.b) - c.r - sphere.radius;
       if (d < 0) { zone = c.zone; break; }
@@ -785,6 +832,10 @@ export class World {
     const shielded = hitsShield();
     if (!zone && !shielded) return false;
     a.contact = true;
+    if (zone && !shielded && a.kind !== 'grapple' && !a.dodgeRolled) {
+      a.dodgeRolled = true;
+      if (this.mmaDodge(def, att, a.kind)) { a.dodged = true; return true; }
+    }
 
     if (a.kind === 'grapple') {
       if (def.state === 'down' || def.state === 'dead') return false;
@@ -800,6 +851,12 @@ export class World {
     this.impact(att, def, kind, { zone: shielded ? null : zone, blockedBy: shielded ? 'shield' : 'none', speed: 3, power: !!a.power }, (o) =>
       this.log(kind, att, { target: def.id, shielded, stamina: round(o.defenderStamina, 10), power: !!a.power }, `${att.id} ${a.power ? 'power-shoves' : kind === 'bash' ? 'shield-bashes' : kind === 'punch' ? 'punches' : kind + 's'} ${def.id}${shielded ? ' into the shield' : ''}${o.note ? ` — ${o.note}` : ''}`));
     if (a.power) def.skidUntil = this.t + 0.3;
+    if (legKick && zone === 'legs' && !shielded && def.state !== 'dead') {
+      // chopped at the thigh or calf: slower feet for a while
+      const fresh = !(this.t < (def.hobbleUntil ?? -1));
+      def.hobbleUntil = round(this.t + MMA.hobble.dur, 1e6);
+      if (fresh) this.log('hobble', def, { by: att.id, until: def.hobbleUntil }, `${att.id} chops ${def.id}'s leg — slowed`);
+    }
     if (att.state === 'action') this.toRecovery(att, poseA);
     return true;
   }
@@ -819,6 +876,45 @@ export class World {
     this.log('clinch', att, { target: def.id }, `${att.id} grabs ${def.id} — clinch`);
   }
 
+  // MMA only: the counter landed up close, so the MMA fighter slips round behind and locks a choke.
+  startChoke(att, def) {
+    att.action = null; def.action = null;
+    att.state = 'clinch'; def.state = 'clinch'; att.stateT = 0; def.stateT = 0;
+    att.clinch = { partner: def.id, role: 'choker', mode: 'choke', t: 0, choice: null, tries: 0, nextTry: 0.5 };
+    def.clinch = { partner: att.id, role: 'choked', mode: 'choke', t: 0, choice: null, tries: 0, nextTry: 0.5 };
+    att.stats.chokes = (att.stats.chokes ?? 0) + 1;
+    this.log('choke', att, { target: def.id }, `${att.id} takes ${def.id}'s back — CHOKEHOLD`);
+  }
+
+  // The choker stays glued to the back; health drains until the foe escapes (a coin flip per attempt) or passes out.
+  stepChoke(choker, choked) {
+    const c = choked.clinch;
+    choker.clinch.t += DT; c.t += DT;
+    const { f: fw } = basis(choked.yaw);
+    choked.vel = v(); choker.vel = v();
+    choker.pos = sub(choked.pos, scale(fw, 0.17 * (bodyScale(choked).w + bodyScale(choker).w)));   // chest to back
+    choker.yaw = choked.yaw;
+    choked.vitality = Math.max(0, choked.vitality - MMA.chokeDrain * DT);
+    choked.stamina = Math.max(0, choked.stamina - MMA.chokeStamina * DT);
+    if (choked.vitality <= 0) {
+      choked.state = 'dead'; choked.clinch = null; choker.state = 'idle'; choker.clinch = null;
+      this.log('ko', choked, { by: choker.id, choke: true }, `${choked.id} passes out in ${choker.id}'s chokehold — ${choker.id} wins`);
+      this.finish(choker.id, 'ko');
+      return;
+    }
+    if (!c.choice || c.t < c.nextTry) return;
+    c.choice = null;
+    c.tries++; c.nextTry = c.t + MMA.tryGap;
+    choked.stamina = Math.max(0, choked.stamina - MMA.escapeCost);
+    if (this.rng.next() < MMA.escape) {
+      this.log('choke_escape', choked, { from: choker.id, tries: c.tries, held: round(c.t, 100) }, `${choked.id} escapes the chokehold (attempt ${c.tries})`);
+      this.endClinch(choker, choked, true);
+      this.enterStagger(choker, 0.25, 'choke escaped');
+    } else {
+      this.log('choke_hold', choker, { against: choked.id, tries: c.tries }, `${choked.id} fights the choke — ${choker.id} holds on (attempt ${c.tries} fails)`);
+    }
+  }
+
   endClinch(a, b, push) {
     for (const f of [a, b]) {
       if (f.state === 'clinch') { f.state = 'idle'; f.stateT = 0; }
@@ -833,6 +929,7 @@ export class World {
   stepClinch() {
     const [r, b] = this.fighters;
     if (r.state !== 'clinch' || b.state !== 'clinch') return;
+    if (r.clinch.mode === 'choke') return this.stepChoke(...(r.clinch.role === 'choker' ? [r, b] : [b, r]));
     r.clinch.t += DT; b.clinch.t += DT;
     // lock positions around their midpoint
     const mid = scale(add(r.pos, b.pos), 0.5);
@@ -847,7 +944,7 @@ export class World {
       if (t > 2.2) { this.log('clinch_end', null, {}, 'clinch breaks apart on its own'); this.endClinch(r, b, true); }
       return;
     }
-    const score = (f) => this.rng.next() * 0.5 + (f.stamina / f.profile.staminaMax) * 0.4 + (f.clinch.role === 'initiator' ? 0.1 : 0) + (f.profile.mass - 90) * 0.003;
+    const score = (f) => this.rng.next() * 0.5 + (f.stamina / f.profile.staminaMax) * 0.4 + (f.clinch.role === 'initiator' ? 0.1 : 0) + (f.profile.mass - 90) * 0.003 + (isMMA(f.loadout) ? MMA.clinch : 0);
     const sr = score(r), sb = score(b);
     const winner = sr >= sb ? r : b, loser = winner === r ? b : r;
     const choice = winner.clinch.choice;
@@ -892,7 +989,8 @@ export class World {
         this.log('guard', f, { shield: c.shield, raise: round(f.shieldRaise, 100) }, `${f.id} ${c.shield === 'up' ? 'raises' : 'lowers'} the shield`);
       }
       if (f.state === 'clinch') {
-        if (c.action && (c.action.kind === 'throw' || c.action.kind === 'break') && !f.clinch.choice) f.clinch.choice = c.action.kind;
+        if (f.clinch.mode === 'choke') { if (f.clinch.role === 'choked' && c.action && ['escape', 'break', 'throw'].includes(c.action.kind)) f.clinch.choice = 'escape'; }
+        else if (c.action && (c.action.kind === 'throw' || c.action.kind === 'break') && !f.clinch.choice) f.clinch.choice = c.action.kind;
       } else if (f.state === 'idle' && c.action) {
         this.tryStart(f, c.action);
       } else if (f.state === 'action' && c.action?.kind === 'punch' && f.action.phase === 'recovery' && (f.action.kind === 'attack' || f.action.kind === 'counter')) {
@@ -983,7 +1081,7 @@ export class World {
           if (a.kind === 'drink') this.drink(f);
           else if (a.kind === 'shoot') { /* the shot left at the start of the active phase */ }
           else if (a.kind === 'roll') f.rollOpenUntil = this.t + a.durs.recovery + ROLL_OPENING;
-          else if (!a.contact && a.kind !== 'evade') {
+          else if (!a.contact && a.kind !== 'evade' && !a.mma) {
             const opp = this.other(f);
             if (a.kind === 'attack' || a.kind === 'counter') f.stats.whiffs++;
             this.log('whiff', f, { kind: a.kind, style: a.style ?? null }, `${f.id}'s ${a.style ? a.style.replace('_', ' ') : a.kind} misses`);

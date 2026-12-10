@@ -181,6 +181,10 @@ function rawWeaponPose(f, weapon) {
     return { hand: v(0.24, 1.1, 0.25), dir: norm(v(0.1, 1, 0.2)) };
   }
   if (f.state === 'down' || f.state === 'dead') return { hand: v(0.45, 0.1, 0.1), dir: norm(v(1, 0, 0.3)) };
+  if (f.state === 'clinch' && f.clinch?.mode === 'choke') {
+    // rear choke: the choker's right forearm across the throat; the choked one's hands claw at it
+    return f.clinch.role === 'choker' ? { hand: v(-0.06, 1.44, 0.36), dir: norm(v(-1, 0.1, 0.2)) } : { hand: v(0.08, 1.36, 0.12), dir: norm(v(0.35, -1, 0.45)) };   // any weapon hangs point-down out of the way
+  }
   if (f.state === 'clinch') return { hand: v(0.3, 1.0, 0.2), dir: norm(v(0.2, 1, 0)) };
   return g;
 }
@@ -326,7 +330,7 @@ export function computePose(f) {
       if (a.kind === 'drink') lean -= 0.1 * drinkK(f);   // head back to drink
     }
     if (f.state === 'stagger') lean -= 0.25 * clamp(f.stateT * 3, 0, 1);
-    if (f.state === 'clinch') lean += 0.25;
+    if (f.state === 'clinch') lean += f.clinch?.mode === 'choke' ? (f.clinch.role === 'choker' ? 0.12 : -0.22) : 0.25;
     const body = stanceBody(f);
     lean += body.lean;
     // head movement: slips and ducks, plus a small live weave while squared up (never still, like a boxer)
@@ -380,6 +384,13 @@ export function computePose(f) {
       const ext = a.phase === 'windup' ? 0.0 : a.phase === 'active' ? smooth(k) : 1 - smooth(k);
       handR = lerp(v(0.16, 1.32, 0.22), v(0.13, 1.30, 0.66), ext);
       handL = lerp(v(-0.16, 1.32, 0.22), v(-0.13, 1.30, 0.66), ext);
+    } else if (f.state === 'clinch' && f.clinch?.mode === 'choke') {
+      if (f.clinch.role === 'choker') { handR = v(-0.06, 1.44, 0.36); handL = v(-0.14, 1.52, 0.24); }   // arm across the throat, other hand behind the head
+      else {
+        // the choked fighter pries at the arm, harder on each escape attempt
+        const pry = Math.sin((f.clinch.t ?? 0) * 9) * 0.03;
+        handR = v(0.09, 1.36 + pry, 0.12); handL = v(-0.09, 1.38 - pry, 0.12);
+      }
     } else if (f.state === 'clinch') {
       handR = v(0.18, 1.40, 0.45); handL = v(-0.18, 1.40, 0.45);
     } else if (f.state === 'action' && a?.kind === 'punch') {

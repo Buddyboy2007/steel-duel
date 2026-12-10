@@ -312,7 +312,7 @@ function clonePose(p) {
 resetView();
 
 let status = '';
-const STATUS_TYPES = new Set(['hit', 'block', 'parry', 'glance', 'knockdown', 'armor_break', 'shield_break', 'counter', 'feint', 'throw', 'clinch', 'stagger', 'ko', 'dead', 'wall', 'bash', 'potion', 'potion_end', 'cramped', 'shot', 'shot_hit', 'shot_block', 'shot_parry', 'shot_dodge', 'reflect', 'burn', 'chill', 'bleed']);
+const STATUS_TYPES = new Set(['hit', 'block', 'parry', 'glance', 'knockdown', 'armor_break', 'shield_break', 'counter', 'feint', 'throw', 'clinch', 'stagger', 'ko', 'dead', 'wall', 'bash', 'potion', 'potion_end', 'cramped', 'shot', 'shot_hit', 'shot_block', 'shot_parry', 'shot_dodge', 'reflect', 'burn', 'chill', 'bleed', 'choke', 'choke_escape', 'choke_hold', 'hobble']);
 function onEvent(e) {
   directorEvent(e);
   const m = cur();
@@ -630,7 +630,10 @@ function direct(dt, live) {
 // big moments hand the director a cut back to the wide shot, held a little longer
 function directorEvent(e) {
   // sound: one place for every match event (the viewer replays them in order, so sound stays in step with the blows)
-  if (e.type === 'hit') { if (e.counter) sfx.parry(); else sfx.hit(e.damage); }
+  const mma = (id) => { const lo = cur().world?.fighters?.find((f) => f.id === id)?.loadout; return lo?.weapon === 'unarmed' && (lo.shield ?? 'none') === 'none'; };
+  if (mma(e.who) && (e.type === 'hit' || e.type === 'punch')) sfx.mmaPunch();
+  else if (mma(e.who) && ['kick', 'clinch', 'throw', 'choke'].includes(e.type)) sfx.mmaHeavy();
+  else if (e.type === 'hit') { if (e.counter) sfx.parry(); else sfx.hit(e.damage); }
   else if (e.type === 'parry') sfx.parry();
   else if (e.type === 'block' || e.type === 'glance') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
   else if (e.type === 'kick' || e.type === 'punch' || e.type === 'bash') sfx.kick();

@@ -7,7 +7,7 @@
 // Emerald is in three builds, sapphire in one, so no metal crowds the others out.
 export const BUILDS = {
   claude: {
-    name: 'Counter plow', weapons: ['sword', 'spear'], shield: 'round', stance: 'plow',
+    name: 'MMA counterfighter', weapons: ['unarmed'], shield: 'none', stance: 'highfists', armedStance: 'plow',
     armor: { iron: 0.8, ruby: 0.4 }, flasks: { mending: 1.0, temper: 0.6 },
   },
   chatgpt: {
