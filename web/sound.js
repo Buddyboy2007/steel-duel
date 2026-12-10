@@ -49,6 +49,7 @@ function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) 
 // at random with a small pitch spread so repeats do not sound canned. If a file is missing (the public site), the
 // synthesized effect below plays instead.
 const SAMPLES = { kick: 3, hit: 3, block: 2, parry: 1, break: 1, mmapunch: 3, mmaheavy: 3, shot: 10 };
+const SPELLS = ['fireball', 'iceball', 'lightning', 'hail', 'aero', 'bio', 'quake', 'holy', 'meteor', 'drain'];
 const buffers = {};
 let loading = false;
 function loadSamples() {
@@ -59,6 +60,12 @@ function loadSamples() {
         .then((b) => b && ctx.decodeAudioData(b)).then((buf) => { if (buf) (buffers[name] ??= []).push(buf); })
         .catch(() => {});
     }
+  }
+  // one recorded voice per spell: sfx/spell_<id>.ogg
+  for (const id of SPELLS) {
+    fetch(new URL(`./sfx/spell_${id}.ogg`, import.meta.url)).then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => b && ctx.decodeAudioData(b)).then((buf) => { if (buf) buffers[`spell_${id}`] = [buf]; })
+      .catch(() => {});
   }
 }
 function sample(name, vol = 0.9, spread = 0.06) {
@@ -108,7 +115,8 @@ export const sfx = {
   break() { burst({ dur: 0.45, freq: 1800, q: 1.5, vol: 0.5, sweep: 0.25 }); },
   // a ranged shot leaving: each kind its own sound
   shot(kind) {
-    if (sample('shot', 0.8, 0.07)) return;   // recorded launch takes when present
+    if (SPELLS.includes(kind) && sample(`spell_${kind}`, 0.9, 0.04)) return;   // the spell's own recorded voice
+    if (!SPELLS.includes(kind) && sample('shot', 0.8, 0.07)) return;   // recorded launch takes for bow, crossbow and revolver
     kind = SPELL_SOUND[kind] ?? kind;
     switch (kind) {
       case 'fireball': burst({ dur: 0.45, freq: 260, q: 0.6, vol: 0.4, sweep: 2.2, attack: 0.05 }); tone({ f0: 90, f1: 60, dur: 0.4, vol: 0.18 }); break;

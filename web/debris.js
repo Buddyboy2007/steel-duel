@@ -1,0 +1,85 @@
+// Armour debris (view only): when a slot's armour gives way, each of its pieces tears off whole and bursts
+// into shards of the same metal. Everything flies out from the wearer, tumbles, bounces on the sand, settles
+// and fades. Purely cosmetic, so it uses Math.random and never touches the sim.
+import * as THREE from 'three';
+
+const GRAV = 9.8, FLOOR = 0.02, LIFE = 4.5, FADE = 1.2, MAX = 160;
+const SHARD_GEOS = [
+  new THREE.BoxGeometry(1, 0.25, 0.8),          // a flat plate fragment
+  new THREE.TetrahedronGeometry(0.6),           // a jagged splinter
+  new THREE.BoxGeometry(0.7, 0.18, 0.45),
+  new THREE.OctahedronGeometry(0.5),
+];
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+export class ArmorDebris {
+  constructor(scene) { this.scene = scene; this.bits = []; }
+
+  // meshes: the slot's armour objects (still in their last pose); centre: the wearer's chest [x,y,z]
+  shatter(meshes, centre) {
+    const C = new THREE.Vector3(...centre), box = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
+    for (const src of meshes) {
+      src.updateWorldMatrix(true, true);
+      box.setFromObject(src); if (box.isEmpty()) continue;
+      box.getSize(size); box.getCenter(mid);
+      const span = Math.max(size.x, size.y, size.z);
+      const out = mid.clone().sub(C); out.y = 0; if (out.lengthSq() < 1e-4) out.set(rnd(-1, 1), 0, rnd(-1, 1)); out.normalize();
+      const baseMat = firstMaterial(src);
+      // the piece itself, torn off whole
+      const whole = src.clone(true);
+      whole.traverse((o) => { if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; } });
+      src.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
+      whole.visible = true;
+      this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9);
+      // and a spray of shards from it
+      const n = Math.max(4, Math.min(10, Math.round(span * 22)));
+      for (let i = 0; i < n && baseMat; i++) {
+        const m = new THREE.Mesh(SHARD_GEOS[i % SHARD_GEOS.length], fadeable(baseMat));
+        m.castShadow = true;
+        m.position.set(rnd(box.min.x, box.max.x), rnd(box.min.y, box.max.y), rnd(box.min.z, box.max.z));
+        m.scale.setScalar(span * rnd(0.18, 0.38));
+        m.rotation.set(rnd(0, 6.3), rnd(0, 6.3), rnd(0, 6.3));
+        const dir = out.clone().add(new THREE.Vector3(rnd(-0.9, 0.9), 0, rnd(-0.9, 0.9))).normalize();
+        this.add(m, dir, rnd(2.5, 7), rnd(1.5, 5.5), 16);
+      }
+    }
+    while (this.bits.length > MAX) this.drop(this.bits[0]);
+  }
+
+  add(obj, dir, speed, up, spin) {
+    this.scene.add(obj);
+    this.bits.push({ obj, v: new THREE.Vector3(dir.x * speed, up, dir.z * speed), w: new THREE.Vector3(rnd(-spin, spin), rnd(-spin, spin), rnd(-spin, spin)), age: 0, rest: false, lift: 0 });
+  }
+
+  drop(b) {
+    this.scene.remove(b.obj);
+    b.obj.traverse((o) => { if (o.isMesh) o.material.dispose(); });
+    this.bits.splice(this.bits.indexOf(b), 1);
+  }
+
+  update(dt) {
+    if (!(dt > 0)) return;
+    for (const b of [...this.bits]) {
+      b.age += dt;
+      if (b.age > LIFE) { this.drop(b); continue; }
+      const o = b.obj;
+      if (!b.rest) {
+        b.v.y -= GRAV * dt;
+        o.position.addScaledVector(b.v, dt);
+        o.rotation.x += b.w.x * dt; o.rotation.y += b.w.y * dt; o.rotation.z += b.w.z * dt;
+        if (o.position.y < FLOOR) {
+          o.position.y = FLOOR;
+          if (Math.abs(b.v.y) < 1.2) { b.rest = true; b.v.set(0, 0, 0); }
+          else { b.v.y = -b.v.y * 0.35; b.v.x *= 0.55; b.v.z *= 0.55; b.w.multiplyScalar(0.5); }
+        }
+      }
+      const fade = Math.min(1, (LIFE - b.age) / FADE);
+      if (fade < 1) o.traverse((m) => { if (m.isMesh) m.material.opacity = fade; });
+    }
+  }
+
+  clear() { for (const b of [...this.bits]) this.drop(b); }
+}
+
+function firstMaterial(o) { let m = null; o.traverse((x) => { if (!m && x.isMesh) m = x.material; }); return Array.isArray(m) ? m[0] : m; }
+function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.transparent = true; c.opacity = 1; return c; }

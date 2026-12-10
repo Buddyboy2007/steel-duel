@@ -30,6 +30,7 @@ import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
 import { CombatFX, GLOW, STAR } from './fx.js';
 import { ShotView, SHOT_IMPACT } from './shots.js';
 import { BloodFX } from './blood.js';
+import { ArmorDebris } from './debris.js';
 import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
@@ -145,6 +146,7 @@ function updateSparks(dt) {
 
 // slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
 const fx = new CombatFX(scene);
+const debris = new ArmorDebris(scene);
 // arrows, bolts, bullets and spells in flight (shots.js)
 const shots = new ShotView(scene, burst);
 // blood: sprays from wounds, drips while bleeding, splats on the sand (blood.js)
@@ -213,7 +215,7 @@ function capture(m) {
   for (const c of COLORS) { const s = sn[series.simSide(c) === 'red' ? 0 : 1]; out[c] = { snap: s, pose: computePose(s) }; }
   return out;
 }
-function resetView() { shots?.clear(); blood?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.red = flow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); rags = ragsOf(cur()); spawnRagdolls(); }
+function resetView() { shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.red = flow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); rags = ragsOf(cur()); spawnRagdolls(); }
 
 // Ragdolls for fighters who go down, knocked down or defeated (view only: the sim and its hash never see them).
 // The fall starts from the last standing pose, shoved along the blow that dropped them, and steps at a fixed rate
@@ -348,6 +350,8 @@ function onEvent(e) {
     const p = poseOf(e.who), c = col(e.who);
     burst(p?.joints?.chest ?? [0, 1, 0], '#ffffff', 40, 3.5);
     if (c) views[c].flash('#ffffff', 0.4);
+    // the broken armour tears off and flies apart
+    if (e.type === 'armor_break' && c && e.slot) debris.shatter(views[c].armor?.[e.slot] ?? [], p?.joints?.chest ?? [0, 1, 0]);
   } else if (e.type === 'knockdown' || e.type === 'throw') {
     const p = poseOf(e.who ?? e.target);
     if (p) burst([p.joints.pelvis[0], 0.1, p.joints.pelvis[2]], '#8a7350', 30, 1.4, 3);
@@ -651,6 +655,7 @@ function directorEvent(e) {
   if (e.type === 'hit') kick(Math.min(0.22, 0.05 + (e.damage ?? 10) * 0.005));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
   else if (e.type === 'knockdown') kick(0.25);
+  else if (e.type === 'armor_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
   if (dirc.mode !== 'director') return;
   if (['knockdown', 'ko', 'dead'].includes(e.type)) { cutTo('wide'); dirc.hold = 7; }
@@ -720,7 +725,7 @@ function keepClear(pos, skip) {
   }
 }
 // shake: kick(amount) on an impact; it rings down over about half a second of real time
-function kick(a) { cam.shake = Math.min(0.5, Math.max(cam.shake ?? 0, a)); }
+function kick(a, cap = 0.5) { cam.shake = Math.min(cap, Math.max(cam.shake ?? 0, a)); }
 function shakeCamera(dt) {
   const a = cam.shake ?? 0; if (a < 0.002) { cam.shake = 0; cam.roll = 0; return; }
   const t = performance.now() / 1000;
@@ -850,6 +855,7 @@ function frame(t) {
   blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
   for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
   fx.update(dt, camera);
+  debris.update(dt * ragRate);
   arena.update(clock, dt);
   updateCamera(dt, clock);
   separateLabels();
@@ -872,4 +878,4 @@ addEventListener('keydown', (e) => {
   else if (k === 'n') { if (['intro', 'explain', 'gear', 'versus', 'countdown', 'roundend'].includes(S.phase)) S.t = 1e6; }
 });
 
-window.__sd = { series, S, cur, D, cam, camera, views, blood, dirc, scene, renderer, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };
+window.__sd = { series, S, cur, D, cam, camera, views, blood, debris, kick, dirc, scene, renderer, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };
