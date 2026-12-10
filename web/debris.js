@@ -16,7 +16,7 @@ export class ArmorDebris {
   constructor(scene) { this.scene = scene; this.bits = []; }
 
   // meshes: the slot's armour objects (still in their last pose); centre: the wearer's chest [x,y,z]
-  shatter(meshes, centre) {
+  shatter(meshes, centre, { shards = 10, min = 4, whole: keepWhole = true } = {}) {
     const C = new THREE.Vector3(...centre), box = new THREE.Box3(), size = new THREE.Vector3(), mid = new THREE.Vector3();
     for (const src of meshes) {
       src.updateWorldMatrix(true, true);
@@ -26,13 +26,15 @@ export class ArmorDebris {
       const out = mid.clone().sub(C); out.y = 0; if (out.lengthSq() < 1e-4) out.set(rnd(-1, 1), 0, rnd(-1, 1)); out.normalize();
       const baseMat = firstMaterial(src);
       // the piece itself, torn off whole
-      const whole = src.clone(true);
-      whole.traverse((o) => { if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; } });
-      src.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
-      whole.visible = true;
-      this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9);
+      if (keepWhole) {
+        const whole = src.clone(true);
+        whole.traverse((o) => { if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; } });
+        src.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
+        whole.visible = true;
+        this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9);
+      }
       // and a spray of shards from it
-      const n = Math.max(4, Math.min(10, Math.round(span * 22)));
+      const n = Math.max(min, Math.min(shards, Math.round(span * 22)));
       for (let i = 0; i < n && baseMat; i++) {
         const m = new THREE.Mesh(SHARD_GEOS[i % SHARD_GEOS.length], fadeable(baseMat));
         m.castShadow = true;
@@ -74,7 +76,7 @@ export class ArmorDebris {
         }
       }
       const fade = Math.min(1, (LIFE - b.age) / FADE);
-      if (fade < 1) o.traverse((m) => { if (m.isMesh) m.material.opacity = fade; });
+      if (fade < 1) o.traverse((m) => { if (m.isMesh) m.material.opacity = m.material.userData.o0 * fade; });
     }
   }
 
@@ -82,4 +84,4 @@ export class ArmorDebris {
 }
 
 function firstMaterial(o) { let m = null; o.traverse((x) => { if (!m && x.isMesh) m = x.material; }); return Array.isArray(m) ? m[0] : m; }
-function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.transparent = true; c.opacity = 1; return c; }
+function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.userData.o0 = c.opacity; c.transparent = true; return c; }

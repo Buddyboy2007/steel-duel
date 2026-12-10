@@ -352,6 +352,8 @@ function onEvent(e) {
     if (c) views[c].flash('#ffffff', 0.4);
     // the broken armour tears off and flies apart
     if (e.type === 'armor_break' && c && e.slot) debris.shatter(views[c].armor?.[e.slot] ?? [], p?.joints?.chest ?? [0, 1, 0]);
+    // a splintering shield bursts apart the same way, into more pieces
+    if (e.type === 'shield_break' && c && views[c].shieldGrp) debris.shatter([views[c].shieldGrp], p?.joints?.chest ?? [0, 1, 0], { shards: 18, min: 12, whole: false });
   } else if (e.type === 'knockdown' || e.type === 'throw') {
     const p = poseOf(e.who ?? e.target);
     if (p) burst([p.joints.pelvis[0], 0.1, p.joints.pelvis[2]], '#8a7350', 30, 1.4, 3);
@@ -541,14 +543,18 @@ function tickShow(dt) {
       break;
     }
     case 'winner':
-      if (auto && S.t >= D.winner && !S.leaving) {
-        S.leaving = true;
-        const n = new URLSearchParams(location.search); n.delete('seed'); n.set('auto', '1');
-        n.set('ep', String((+n.get('ep') || 1) + 1));
-        location.replace(`${location.pathname}?${n}`);
-      }
+      if (auto && S.t >= D.winner) nextEpisode();
       break;
   }
+}
+
+// Auto mode: on to the next episode (a fresh seed and matchup)
+function nextEpisode() {
+  if (S.leaving) return;
+  S.leaving = true;
+  const n = new URLSearchParams(location.search); n.delete('seed'); n.set('auto', '1');
+  n.set('ep', String((+n.get('ep') || 1) + 1));
+  location.replace(`${location.pathname}?${n}`);
 }
 
 function saveSeries() {
@@ -655,7 +661,7 @@ function directorEvent(e) {
   if (e.type === 'hit') kick(Math.min(0.22, 0.05 + (e.damage ?? 10) * 0.005));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
   else if (e.type === 'knockdown') kick(0.25);
-  else if (e.type === 'armor_break') kick(1, 1);   // armour giving way shakes the whole screen hard
+  else if (e.type === 'armor_break' || e.type === 'shield_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
   if (dirc.mode !== 'director') return;
   if (['knockdown', 'ko', 'dead'].includes(e.type)) { cutTo('wide'); dirc.hold = 7; }
@@ -837,9 +843,34 @@ function separateLabels() {
   });
 }
 
-let last = performance.now(), clock = 0;
+let last = performance.now(), clock = 0, frameErrs = 0, lastErr = 0;
+// The show must not stop on its own. An error in one frame used to kill the requestAnimationFrame loop for good
+// (the picture froze and Auto never reached the next episode); now the loop always reschedules, and in Auto a
+// frame that keeps failing for 5 s skips to the next episode. Chrome also stops animation frames for a hidden or
+// minimised window, so a timer drives the show whenever frames have stalled for more than a quarter second.
 function frame(t) {
-  const dt = Math.min(0.1, (t - last) / 1000); last = t; clock += dt;
+  requestAnimationFrame(frame);
+  runFrame(t);
+}
+function runFrame(t) {
+  try { frameBody(t); frameErrs = 0; }
+  catch (err) {
+    const now = performance.now();
+    if (!frameErrs || now - lastErr > 2000) console.error('frame error', err);
+    if (!frameErrs) frameErrs = now;
+    lastErr = now;
+    if (auto && now - frameErrs > 5000) nextEpisode();
+  }
+}
+setInterval(() => { const now = performance.now(); if (now - last > 250) runFrame(now); }, 100);
+// Auto watchdog: a phase that outlives any sane length (say a fight that never ends) moves on to the next episode
+setInterval(() => {
+  if (!auto || S.paused) return;
+  const limit = { fight: 900 / simSpeed + 120, practice: 600 / simSpeed, replay: 120, winner: (D.winner ?? 12) + 60 }[S.phase] ?? 180;
+  if (S.t > limit) { console.error(`auto watchdog: stuck in ${S.phase} for ${S.t | 0}s`); nextEpisode(); }
+}, 5000);
+function frameBody(t) {
+  const dt = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t; clock += dt;
   if (cur() !== lastMatch) resetView();
   tickShow(dt);
   stepRagdolls(dt);
@@ -862,7 +893,6 @@ function frame(t) {
   feedTick(dt);
   if (toastT > 0 && (toastT -= dt) <= 0) toastEl.classList.remove('show');
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 

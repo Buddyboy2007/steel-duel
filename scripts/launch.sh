@@ -31,7 +31,8 @@ BROWSER="$(command -v google-chrome-stable || command -v brave || true)"
 if [ -n "$BROWSER" ]; then
   exec "$BROWSER" --app="$URL" --class=SteelDuel --user-data-dir="$DATA/chrome" --start-maximized \
     --no-first-run --no-default-browser-check --autoplay-policy=no-user-gesture-required \
-    --use-angle=gl --ignore-gpu-blocklist
+    --use-angle=gl --ignore-gpu-blocklist \
+    --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
   # OpenGL ANGLE on this NVIDIA card: ~1 ms frames, 3 ms worst; the Vulkan path measured 15 ms p95 with 48 ms hitches
 else
   exec xdg-open "$URL"
