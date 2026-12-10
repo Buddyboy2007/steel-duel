@@ -1,6 +1,8 @@
 // Sound effects: recorded takes from web/sfx/ where present, otherwise synthesized with WebAudio.
 // Every effect is a short noise burst or a decaying tone, shaped by a gain envelope. The context only
 // starts after the first click or key press (browsers block audio before a user gesture). M toggles mute.
+// the wider spellbook borrows the nearest of the three spell voices
+const SPELL_SOUND = { hail: 'iceball', meteor: 'fireball', holy: 'lightning', quake: 'fireball', drain: 'iceball', bio: 'fireball', aero: 'iceball' };
 let ctx = null, master = null, muted = false, noiseBuf = null;
 
 function ensure() {
@@ -107,6 +109,7 @@ export const sfx = {
   // a ranged shot leaving: each kind its own sound
   shot(kind) {
     if (sample('shot', 0.8, 0.07)) return;   // recorded launch takes when present
+    kind = SPELL_SOUND[kind] ?? kind;
     switch (kind) {
       case 'fireball': burst({ dur: 0.45, freq: 260, q: 0.6, vol: 0.4, sweep: 2.2, attack: 0.05 }); tone({ f0: 90, f1: 60, dur: 0.4, vol: 0.18 }); break;
       case 'iceball': burst({ dur: 0.3, freq: 4200, q: 3, vol: 0.22, sweep: 0.5 }); tone({ f0: 1400, f1: 900, dur: 0.25, vol: 0.06, type: 'triangle' }); break;
@@ -119,6 +122,7 @@ export const sfx = {
   },
   // a shot landing on flesh or armour
   shotHit(kind) {
+    kind = SPELL_SOUND[kind] ?? kind;
     if (kind === 'fireball') { burst({ dur: 0.4, freq: 300, q: 0.6, vol: 0.5, sweep: 0.4 }); tone({ f0: 100, f1: 40, dur: 0.3, vol: 0.3 }); }
     else if (kind === 'iceball') { burst({ dur: 0.25, freq: 3000, q: 1.2, vol: 0.45, sweep: 0.6 }); tone({ f0: 160, f1: 70, dur: 0.18, vol: 0.25 }); }
     else if (kind === 'lightning') { burst({ dur: 0.35, freq: 2000, q: 0.4, vol: 0.5, sweep: 0.3 }); }

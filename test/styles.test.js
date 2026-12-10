@@ -47,7 +47,7 @@ test('the original duelist, bruiser and fencer set no levers, so they fight exac
 // count what the red corner does over a few bouts against a duelist
 // same sword and round shield on both sides, so the gear draw cannot swamp the style; fixed ancestries
 // too, since frames differ in size (corners never share one, so red is human and blue an elf throughout)
-const GEAR = { weapon: 'sword', shield: 'round', armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
+const GEAR = { weapon: 'sword', shield: 'round', blade: 'steel', element: 'none', armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
 function profile(style, seeds = [31, 62, 93, 124, 155, 186, 217, 248]) {
   const n = { attack: 0, feint: 0, grapple: 0, shove: 0, bash: 0, evade: 0, secs: 0, dist: 0, ticks: 0 };
   for (const seed of seeds) {

@@ -4,7 +4,7 @@
 // by what the other fighter is doing. All randomness is seeded.
 import { makeRng } from '../sim/rng.js';
 import { clamp } from '../sim/math.js';
-import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, RANGED, RANGED_MIN, weaponRange } from '../sim/catalog.js';
+import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, SPELL_IDS, RANGED, RANGED_MIN, weaponRange } from '../sim/catalog.js';
 import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
 import { canDrink } from '../sim/potions.js';
 
@@ -310,7 +310,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       const prot = oppBlunt ? p.blunt * 0.6 + p.cut * 0.2 + p.pierce * 0.2 : p.cut * 0.45 + p.pierce * 0.35 + p.blunt * 0.2;
       const sh = (share[slot] ?? 0.33) * 3;   // the special qualities count by how much of the body the piece covers
       return prot * W.prot * (slotProtW[slot] ?? 1) - m.move * 4 * W.move * (slotMoveW[slot] ?? 1) - m.regen * 2.5 * W.regen + m.poise * W.poise - m.cost * 0.05
-        + sh * ((m.staminaPool ?? 0) / 45 * 0.22 * W.regen + (m.power ?? 0) * 0.9 * (0.4 + P.aggression) - (m.exertion ?? 0) * 0.5 * W.regen + (m.ward ? 0.3 * W.prot : 0))
+        + sh * ((m.staminaPool ?? 0) / 45 * 0.22 * W.regen + (m.power ?? 0) * 0.9 * (0.4 + P.aggression) - (m.exertion ?? 0) * 0.5 * W.regen + (m.ward ? 0.3 * W.prot : 0) + (m.thorns ?? 0) * 0.6 * (0.4 + P.aggression) + (m.shock ?? 0) * 2.2)
         + aff[id];
     };
     const free = slots.filter((sl) => !(sl in armor));
@@ -363,17 +363,20 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const gearRng = makeRng((seed ^ 0xf02e) >>> 0);   // its own stream: the forge never shifts the fight's dice
     const worn = Object.values(armor).filter((m) => m && BLADES[m]);
     const mostWorn = worn.sort((x, y) => worn.filter((m) => m === y).length - worn.filter((m) => m === x).length)[0];
-    const METALS = ['steel', 'iron', 'bronze', 'gold', 'emerald', 'sapphire', 'ruby', 'diamond', 'netherite'];
+    const METALS = ['steel', 'iron', 'bronze', 'gold', 'emerald', 'sapphire', 'ruby', 'diamond', 'netherite', 'mithril', 'briar', 'stormsteel', 'bone'];
     const wanted = force.blade ?? build?.blade ?? (mostWorn && gearRng.next() < 0.6 ? mostWorn : METALS[Math.floor(gearRng.next() * METALS.length)]);
     const blade = weapon === 'unarmed' ? 'steel' : BLADES[wanted] && (!BLADES[wanted].edgedOnly || edgedWeapon) ? wanted : 'steel';
-    // about one fighter in four carries an enchanted weapon: flaming or frost
+    // about two fighters in five carry an enchanted weapon: flaming, frost, storm (stuns), thorned (rends armour) or venomous
     const er = gearRng.next();
-    const element = force.element ?? build?.element ?? (weapon === 'unarmed' ? 'none' : er < 0.13 ? 'fire' : er < 0.25 ? 'frost' : 'none');
+    const ENCH = ['fire', 'frost', 'storm', 'thorns', 'venom'];
+    const element = force.element ?? build?.element ?? (weapon === 'unarmed' || er >= 0.4 ? 'none' : ENCH[Math.floor(er / 0.08)]);
     // a shield OR a ranged weapon beside the melee one, never both: no shield means a bow, crossbow or revolver,
     // from its own stream so it never shifts the rest of the draw
     const rangedRng = makeRng((seed ^ 0x5a7e) >>> 0);
     const ranged = shield !== 'none' ? 'none' : force.ranged ?? build?.ranged ?? RANGED_IDS[Math.floor(rangedRng.next() * RANGED_IDS.length)];
-    return { ancestry, inspiration, weapon, blade, element, ranged, ...(force.spell ?? build?.spell ? { spell: force.spell ?? build.spell } : {}), shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+    // the spell kept for when the shield breaks: any page of the spellbook, from its own stream
+    const spell = force.spell ?? build?.spell ?? SPELL_IDS[Math.floor(makeRng((seed ^ 0x5be1) >>> 0).next() * SPELL_IDS.length)];
+    return { ancestry, inspiration, weapon, blade, element, ranged, spell, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
   // One flask a round. Personality and gear tilt it; a little variety between rounds.

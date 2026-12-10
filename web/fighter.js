@@ -21,6 +21,10 @@ export const MATERIAL_LOOK = {
   netherite: { color: '#3a2f3c', metal: 0.8,  rough: 0.4 },
   sapphire:  { color: '#2f5fc4', metal: 0.55, rough: 0.2,  emissive: '#0a1640' },
   ruby:      { color: '#b3243a', metal: 0.55, rough: 0.22, emissive: '#3a0610' },
+  mithril:   { color: '#d4dff0', metal: 0.95, rough: 0.18, emissive: '#101824' },
+  briar:     { color: '#4f6b2a', metal: 0.0,  rough: 0.9 },
+  stormsteel:{ color: '#6a5fd0', metal: 0.8,  rough: 0.3,  emissive: '#1c1060' },
+  bone:      { color: '#e6dcc2', metal: 0.0,  rough: 0.7 },
 };
 
 const Y = new THREE.Vector3(0, 1, 0);
@@ -29,8 +33,11 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3
 const ELEMENT_LOOK = {
   fire:  { glow: '#ff5a10', mote: '#ffb347', size: 0.035, base: 0.55, pulse: 0.5, rate: 11, rise: true },
   frost: { glow: '#7fd4ff', mote: '#e8f8ff', size: 0.028, base: 0.45, pulse: 0.25, rate: 2.4, rise: false },
+  storm: { glow: '#a898ff', mote: '#f0ecff', size: 0.022, base: 0.5, pulse: 0.9, rate: 8, rise: false },
+  thorns:{ glow: '#6fae3a', mote: '#b8e070', size: 0.02, base: 0.3, pulse: 0.2, rate: 3, rise: false },
+  venom: { glow: '#8fd14a', mote: '#d0ff80', size: 0.03, base: 0.45, pulse: 0.35, rate: 4, rise: true },
 };
-const STATUS_BURN = new THREE.Color('#ff5a10'), STATUS_CHILL = new THREE.Color('#6fc8ff');
+const STATUS_BURN = new THREE.Color('#ff5a10'), STATUS_CHILL = new THREE.Color('#6fc8ff'), STATUS_POISON = new THREE.Color('#7fc832'), STATUS_SHOCK = new THREE.Color('#b8a8ff');
 const cyl = new THREE.CylinderGeometry(1, 1, 1, 12), taper = new THREE.CylinderGeometry(1, 0.78, 1, 12), sph = new THREE.SphereGeometry(1, 16, 12), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 10);
 // Shaped body parts: unit-height lathes (y -0.5..0.5, widest radius normalised to 1) so the pose's
 // place()/scale calls work exactly as they did for the tapers, but with muscle, waist and joint shapes
@@ -607,8 +614,8 @@ export class FighterView {
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
     const k = this.flashT > 0 ? this.flashT / (this.flashDur || 0.2) : 0;
     // a burning fighter flickers orange, a chilled one glows a cold blue, under any hit flash
-    const st = snap.burning ? STATUS_BURN : snap.chilled ? STATUS_CHILL : null;
-    const sk = st ? (snap.burning ? 0.22 + 0.16 * Math.sin(time * 23) * Math.sin(time * 7.3) : 0.2) : 0;
+    const st = snap.burning ? STATUS_BURN : snap.shocked ? STATUS_SHOCK : snap.chilled ? STATUS_CHILL : snap.poisoned ? STATUS_POISON : null;
+    const sk = st ? (snap.burning ? 0.22 + 0.16 * Math.sin(time * 23) * Math.sin(time * 7.3) : snap.shocked ? 0.15 + 0.2 * (Math.sin(time * 61) > 0 ? 1 : 0) : 0.2) : 0;
     for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) {
       if (!m.emissive) continue;
       m.emissive.copy(this.flashColor).multiplyScalar(k * 0.9);

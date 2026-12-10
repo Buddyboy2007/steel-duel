@@ -125,6 +125,10 @@ export const BLADES = {
   ruby:     { id: 'ruby',     name: 'Ruby',      cut: 1.1,  pierce: 1.1,  blunt: 1.05, bite: 0.08 },
   diamond:  { id: 'diamond',  name: 'Diamond',   cut: 1.22, pierce: 1.22, blunt: 1,    bite: 0.12, fragile: true },
   netherite:{ id: 'netherite',name: 'Netherite', cut: 1.15, pierce: 1.15, blunt: 1.2,  bite: 0.2 },
+  mithril:  { id: 'mithril',  name: 'Mithril',   cut: 1.12, pierce: 1.15, blunt: 0.95, bite: 0.1 },
+  briar:    { id: 'briar',    name: 'Briarwood', cut: 0.95, pierce: 1.0,  blunt: 1.0,  bite: 0.18 },   // barbed: bites armour
+  stormsteel:{ id: 'stormsteel', name: 'Stormsteel', cut: 1.05, pierce: 1.05, blunt: 1.05, bite: 0.05 },
+  bone:     { id: 'bone',     name: 'Bone',      cut: 0.88, pierce: 0.95, blunt: 0.9,  bite: 0 },
 };
 // A weapon's enchantment: none, fire or frost, on top of its material. It never changes the hit itself (the rules
 // score that); a clean body hit leaves a status the sim runs: fire burns (health ticks away while it lasts),
@@ -133,10 +137,18 @@ export const ELEMENTS = {
   none:  { id: 'none',  name: 'Plain' },
   fire:  { id: 'fire',  name: 'Flaming', status: 'burn',  dur: 2.5, burnPerSec: 1.2, glow: '#ff6a1a' },
   frost: { id: 'frost', name: 'Frost',   status: 'chill', dur: 2.0, moveMul: 0.8, actionMul: 0.88, glow: '#8fdcff' },
+  // electric: any landed swing (armour or flesh) has a chance to stun the target outright for a moment
+  storm: { id: 'storm', name: 'Storm',   status: 'shock', chance: 0.25, stun: 0.6, glow: '#b8a8ff' },
+  // thorns: barbs that tear at armour directly, so a piece breaks (and the body opens up) much sooner
+  thorns:{ id: 'thorns', name: 'Thorned', status: 'rend', rend: 0.7, glow: '#7fbf3a' },
+  // venom: a blow that reaches flesh poisons; health ticks away for a while (armour first, like fire)
+  venom: { id: 'venom', name: 'Venomous', status: 'poison', dur: 5, poisonPerSec: 0.9, glow: '#9be04a' },
 };
+// what a poisoned body loses (venom weapons and the bio spell share it)
+export const POISON = { dur: 5, perSec: 0.9 };
 
 // Ranged: beside the melee weapon a fighter picks EITHER a shield OR a ranged weapon (bow, crossbow or revolver),
-// never both; the ranged pick works only at long range (RANGED_MIN apart). Magic shots (fireball, iceball, lightning)
+// never both; the ranged pick works only at long range (RANGED_MIN apart). Magic shots (fireball, iceball, lightning, hail, aero, bio, quake, holy, meteor or drain)
 // are each fighter's spell: a shield-bearer casts it only once the shield has broken, and rarely (SPELL.gap s apart). Projectiles fly as real objects: they can be dodged, slipped, rolled through,
 // blocked (a shield takes no wear from them), parried off a blade, or reflected back by a strike swung into them.
 //   speed m/s, drop m/s² (gravity on the shot), dmg per damage type (as a weapon's damage table), mass (heft),
@@ -146,6 +158,14 @@ export const RANGED = {
   fireball:  { id: 'fireball', magic: true,  name: 'Fireball',  speed: 13, drop: 0,   dmg: { blunt: 0.55 }, mass: 0.6, windup: 0.5,  recovery: 0.45, radius: 0.13, effect: 'burn',   color: '#ff7a1a', blurb: 'Slow ball of fire; sets the target burning.' },
   iceball:   { id: 'iceball', magic: true,   name: 'Iceball',   speed: 14, drop: 0,   dmg: { blunt: 0.6 },  mass: 0.8, windup: 0.5,  recovery: 0.45, radius: 0.12, effect: 'chill',  color: '#9fe2ff', blurb: 'Packed frost; chills the target, slowing feet and swings.' },
   lightning: { id: 'lightning', magic: true, name: 'Lightning', speed: 40, drop: 0,   dmg: { blunt: 0.45 }, mass: 0.2, windup: 0.6,  recovery: 0.5,  radius: 0.08, effect: 'shock',  color: '#d8d0ff', blurb: 'A bolt that is nearly instant; locks the target up for a moment.' },
+  // the wider spellbook, after the old court-mage schools: each one a single cast object, like the three above
+  hail:      { id: 'hail',  magic: true, look: 'ice',  name: 'Hail',      speed: 20, drop: 5,   dmg: { pierce: 0.55 }, mass: 0.5, windup: 0.55, recovery: 0.45, radius: 0.1,  effect: 'hail',  color: '#cfefff', blurb: 'A lobbed fist of jagged ice; chills and rocks the target.' },
+  aero:      { id: 'aero',  magic: true, look: 'orb',  name: 'Aero',      speed: 22, drop: 0,   dmg: { blunt: 0.35 }, mass: 0.3, windup: 0.4,  recovery: 0.4,  radius: 0.16, effect: 'push',  color: '#9ff0c8', blurb: 'A spinning gale; light damage, but blows the target well back.' },
+  bio:       { id: 'bio',   magic: true, look: 'orb',  name: 'Bio',       speed: 12, drop: 0,   dmg: { blunt: 0.3 },  mass: 0.3, windup: 0.5,  recovery: 0.45, radius: 0.13, effect: 'poison', color: '#8fd14a', blurb: 'A sickly green cloud; once it reaches flesh, poison eats at health for a while.' },
+  quake:     { id: 'quake', magic: true, look: 'rock', name: 'Quake',     speed: 15, drop: 0,   dmg: { blunt: 0.7 },  mass: 1.4, windup: 0.7,  recovery: 0.6,  radius: 0.15, effect: 'quake', color: '#a07a4a', blurb: 'A rolling boulder of earth; staggers hard and drains stamina.' },
+  holy:      { id: 'holy',  magic: true, look: 'orb',  name: 'Holy',      speed: 16, drop: 0,   dmg: { blunt: 0.95 }, mass: 0.4, windup: 0.8,  recovery: 0.6,  radius: 0.12, effect: 'none',  color: '#fff6d0', blurb: 'Pure white light; no tricks, the hardest-hitting spell of all.' },
+  meteor:    { id: 'meteor', magic: true, look: 'meteor', name: 'Meteor', speed: 11, drop: 0,   dmg: { blunt: 0.85 }, mass: 2.0, windup: 1.0,  recovery: 0.8,  radius: 0.2,  effect: 'knockdown', color: '#ff5a2a', blurb: 'A burning rock, slow to call and slow to fly; whatever it hits goes down.' },
+  drain:     { id: 'drain', magic: true, look: 'orb',  name: 'Drain',     speed: 14, drop: 0,   dmg: { blunt: 0.45 }, mass: 0.2, windup: 0.5,  recovery: 0.45, radius: 0.1,  effect: 'drain', color: '#c04aa0', blurb: 'Steals life: half of any health it takes flows back to the caster.' },
   arrow:     { id: 'arrow',     name: 'Bow',       speed: 32, drop: 4,   dmg: { pierce: 0.8 }, mass: 0.1, windup: 0.6,  recovery: 0.35, radius: 0.03, effect: 'bleed',  color: '#c9b48a', blurb: 'Quick and cheap; opens a bleeding wound on flesh but barely scratches anything harder than leather.' },
   crossbow:  { id: 'crossbow',  name: 'Crossbow',  speed: 40, drop: 3,   dmg: { pierce: 1.0 }, mass: 0.4, windup: 0.35, recovery: 1.2,  radius: 0.03, effect: 'stagger', color: '#9a8a6a', blurb: 'Heavy bolt that knocks the target back on its heels; slow to span again.' },
   revolver:  { id: 'revolver',  name: 'Revolver',  speed: 75, drop: 0,   dmg: { pierce: 1.15 }, mass: 0.15, windup: 0.3, recovery: 0.6,  radius: 0.015, effect: 'knock', color: '#ffd27a', blurb: 'Old six-shooter. Hardest-hitting and fastest; the only answer is to see the draw coming.' },
@@ -157,7 +177,7 @@ export const SPELL = { gap: 12 };   // seconds between casts at the least
 export function spellOf(loadout) {
   if (RANGED[loadout?.spell]?.magic) return loadout.spell;
   if (RANGED[loadout?.ranged]?.magic) return loadout.ranged;
-  return { fire: 'fireball', frost: 'iceball' }[loadout?.element] ?? 'lightning';
+  return { fire: 'fireball', frost: 'iceball', storm: 'lightning', venom: 'bio', thorns: 'quake' }[loadout?.element] ?? 'lightning';
 }
 
 export function bladeOf(weapon, blade) {

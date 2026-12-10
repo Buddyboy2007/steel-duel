@@ -2,7 +2,7 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, SPELL, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS, canDrink } from './potions.js';
 import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { dirToWorld } from './math.js';
@@ -416,16 +416,59 @@ export class World {
   elementHit(att, def, haft, o) {
     const e = ELEMENTS[att.loadout.element ?? 'none'];
     if (!e?.status || haft || def.state === 'dead') return;
-    if (e.status === 'burn' && !(o?.vitalityDamage > 0)) return;   // fire only takes hold once the blow reaches flesh: armour first
+    if ((e.status === 'burn' || e.status === 'poison') && !(o?.vitalityDamage > 0)) return;   // fire and venom only take hold on flesh: armour first
+    if (e.status === 'shock') {   // storm: a chance, on any landed swing, to stun the target outright
+      if (this.rng.next() >= e.chance) return;
+      def.shockUntil = round(this.t + e.stun, 1e6);
+      this.enterStagger(def, e.stun, 'stunned');
+      this.log('shock', def, { by: att.id, dur: e.stun, element: 'storm' }, `${def.id} is stunned by the charged blow`);
+      return;
+    }
+    if (e.status === 'rend') {   // thorns: the barbs tear at whatever armour took the blow
+      for (const [slot, w] of Object.entries(o?.armorWear ?? {})) this.wearArmor(def, slot, Math.max(0.01, w * e.rend), 'thorns');
+      return;
+    }
+    if (e.status === 'poison') return this.poison(att, def, POISON.dur);
     const key = e.status === 'burn' ? 'burnUntil' : 'chillUntil';
     const fresh = !(this.t < (def[key] ?? -1));
     def[key] = round(this.t + e.dur, 1e6);
     if (fresh) this.log(e.status, def, { by: att.id, dur: e.dur }, `${def.id} ${e.status === 'burn' ? 'catches fire' : 'is chilled'} (${e.dur}s)`);
   }
   elementTick(f) {
-    if (!(this.t < (f.burnUntil ?? -1)) || f.state === 'dead') return;
-    f.vitality = Math.max(0, f.vitality - ELEMENTS.fire.burnPerSec * DT);
-    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'burning' }, `${f.id} burns down`); this.finish(this.other(f).id, 'ko'); }
+    if (f.state === 'dead') return;
+    const burn = this.t < (f.burnUntil ?? -1), sick = this.t < (f.poisonUntil ?? -1);
+    if (!burn && !sick) return;
+    f.vitality = Math.max(0, f.vitality - ((burn ? ELEMENTS.fire.burnPerSec : 0) + (sick ? POISON.perSec : 0)) * DT);
+    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: burn ? 'burning' : 'poison' }, `${f.id} ${burn ? 'burns down' : 'succumbs to the poison'}`); this.finish(this.other(f).id, 'ko'); }
+  }
+  poison(att, def, dur) {
+    const fresh = !(this.t < (def.poisonUntil ?? -1));
+    def.poisonUntil = round(this.t + dur, 1e6);
+    if (fresh) this.log('poison', def, { by: att.id, dur }, `${def.id} is poisoned (${dur}s)`);
+  }
+  // wear an armour piece directly (thorns, briar), logging the break; a broken piece stays broken
+  wearArmor(f, slot, w, why) {
+    const before = f.armorCondition?.[slot];
+    if (!(before > 0) || !(w > 0)) return;
+    f.armorCondition[slot] = round(Math.max(0, before - w), 1e6);
+    if (f.armorCondition[slot] === 0) this.log('armor_break', f, { slot, why }, `${f.id}'s ${slot} armor gives way (${why})`);
+  }
+  // special armour: blows that land on a briar piece scratch the striker's own armour; a storm-plate piece may stun them
+  armorReply(att, def, o) {
+    for (const [slot, w] of Object.entries(o?.armorWear ?? {})) {
+      if (!(w > 0) || att.state === 'dead') continue;
+      const m = (this.matDesc ??= this.rules.describe?.()?.materials ?? {})[def.loadout.armor?.[slot]];
+      if (m?.thorns) {
+        const back = ['torso', 'head', 'legs'].find((s) => att.armorCondition?.[s] > 0);
+        if (back) this.wearArmor(att, back, w * m.thorns, 'briar thorns');
+        else att.stamina = Math.max(0, att.stamina - 4);
+      }
+      if (m?.shock && this.rng.next() < m.shock) {
+        att.shockUntil = round(this.t + 0.5, 1e6);
+        this.enterStagger(att, 0.5, 'shocked');
+        this.log('shock', att, { by: def.id, dur: 0.5, armor: slot }, `${att.id} is jolted by ${def.id}'s storm-plate`);
+      }
+    }
   }
 
   bleedTick(f) {
@@ -565,6 +608,12 @@ export class World {
     else if (r.effect === 'chill') { const fresh = !(t < (def.chillUntil ?? -1)); def.chillUntil = round(t + ELEMENTS.frost.dur * 1.5, 1e6); if (fresh) this.log('chill', def, { by: att.id, dur: ELEMENTS.frost.dur * 1.5 }, `${def.id} is chilled`); }
     else if (r.effect === 'shock') { def.shockUntil = round(t + 0.7, 1e6); def.stamina = Math.max(0, def.stamina - 15); this.enterStagger(def, 0.7, 'shocked'); }
     else if (r.effect === 'stagger') this.enterStagger(def, 0.55, 'crossbow bolt');
+    else if (r.effect === 'hail') { const fresh = !(t < (def.chillUntil ?? -1)); def.chillUntil = round(t + ELEMENTS.frost.dur, 1e6); this.enterStagger(def, 0.35, 'hail'); if (fresh) this.log('chill', def, { by: att.id, dur: ELEMENTS.frost.dur }, `${def.id} is chilled by the hail`); }
+    else if (r.effect === 'push') { const away = norm(v(p.vel[0], 0, p.vel[2])); def.vel = add(def.vel, scale(away, 6 * 80 / def.profile.mass)); def.lastKnockAt = t; this.enterStagger(def, 0.3, 'blown back'); }
+    else if (r.effect === 'poison') { if (o?.vitalityDamage > 0) this.poison(att, def, POISON.dur * 1.4); }
+    else if (r.effect === 'quake') { def.stamina = Math.max(0, def.stamina - 22); this.enterStagger(def, 0.9, 'quake'); }
+    else if (r.effect === 'knockdown') this.knockDown(def, 'meteor');
+    else if (r.effect === 'drain') { if (o?.vitalityDamage > 0 && att.state !== 'dead') { const gain = o.vitalityDamage * 0.5; att.vitality = Math.min(100, att.vitality + gain); this.log('drain', att, { from: def.id, gain: round(gain, 10) }, `${att.id} drains ${round(gain, 10)} health from ${def.id}`); } }
     else if (r.effect === 'knock') { const away = norm(v(p.vel[0], 0, p.vel[2])); def.vel = add(def.vel, scale(away, 2.5 * 80 / def.profile.mass)); this.enterStagger(def, 0.35, 'shot'); }
     // 'bleed' (arrow) needs nothing extra: a pierce to flesh already opens a wound
   }
@@ -610,6 +659,8 @@ export class World {
   // ---- contact ---------------------------------------------------------------------
   applyOutcome(att, def, im, raw) {
     const o = sanitizeOutcome(raw);
+    // a block (shield or weapon, parried or not) never costs the blocker stamina (user spec): guarding is the safe choice
+    if (im.blockedBy && im.blockedBy !== 'none') o.defenderStamina = 0;
     def.vitality = Math.max(0, def.vitality - o.vitalityDamage);
     def.stamina = Math.max(0, def.stamina - o.defenderStamina);
     att.stamina = Math.max(0, att.stamina - o.attackerStamina);
@@ -788,6 +839,7 @@ export class World {
         if (hitZone) {
           att.stats.hits++;
           this.elementHit(att, def, haft, o);
+          this.armorReply(att, def, o);
           if (haft) att.stats.haftHits++;
           this.log('hit', att, { target: def.id, zone: hitZone, style, height: a.height, damage: round(o.vitalityDamage, 10), speed: round(speed, 10), counter: a.kind === 'counter', haft, at: contactPoint, held: o.vitalityDamage === 0 && Object.values(o.armorWear ?? {}).some((x) => x > 0), element: att.loadout.element ?? 'none', ...res }, `${att.id} ${a.kind === 'counter' ? 'counters' : 'hits'} ${def.id}'s ${hitZone} with ${haft ? 'the haft (too close for the head)' : style.replace('_', ' ')} — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
         } else {
@@ -1256,7 +1308,7 @@ export class World {
       walkPhase: f.walkPhase, weave: round(f.weave ?? 0, 1000), stepAmp: f.stepAmp, stepDir: [...f.stepDir], stamina: f.stamina, staminaMax: f.profile.staminaMax,
       vitality: f.vitality, counterUntil: f.counterUntil, rollOpenUntil: f.rollOpenUntil, heaveReadyAt: f.heaveReadyAt, skidUntil: f.skidUntil, clinch: f.clinch ? { ...f.clinch } : null,
       shieldRaise: f.shieldRaise, shieldWant: f.shieldWant, shieldBroken: f.shieldBroken, shieldCondition: f.shieldCondition, armorCondition: { ...f.armorCondition }, armorMax: { ...f.armorMax }, balance: f.balance, deflect: [...f.deflect],
-      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1),
+      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1), poisoned: this.t < (f.poisonUntil ?? -1),
       potion: f.potion ? { ...f.potion, live: !!this.potionLive(f), left: this.potionLive(f) ? round(f.potion.until - this.t, 10) : 0 } : null,
     }));
   }

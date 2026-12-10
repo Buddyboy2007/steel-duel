@@ -31,6 +31,10 @@ const MATERIALS = {
   ruby:      { name: 'Ruby',      color: '#b3243a', cost: 4, protect: { cut: 0.64, blunt: 0.44, pierce: 0.55 }, mass: 10, move: 0.07, regen: 0.16, poise: 0.12, durability: 1.05, brittle: 1.2, power: 0.3, exertion: 0.4 },
   diamond:   { name: 'Diamond',   color: '#62c9cf', cost: 4, protect: { cut: 0.72, blunt: 0.22, pierce: 0.68 }, mass: 8,  move: 0.05, regen: 0.18, poise: 0.05, durability: 1.5, brittle: 2.4 },
   netherite: { name: 'Netherite', color: '#3f3838', cost: 6, protect: { cut: 0.88, blunt: 0.78, pierce: 0.88 }, mass: 28, move: 0.48, regen: 0.24, poise: 0.45, durability: 1.6, brittle: 1.0, ward: true },
+  // added by Claude on user request (flagged for Dot): the special pieces. thorns / shock are read by the engine (world.armorReply)
+  mithril:   { name: 'Mithril',   color: '#c8d4e6', cost: 5, protect: { cut: 0.66, blunt: 0.40, pierce: 0.60 }, mass: 5,  move: 0.03, regen: 0.06, poise: 0.06, durability: 1.2, brittle: 1.0 },   // light and strong, and dear
+  briar:     { name: 'Briarwood', color: '#4f6b2a', cost: 3, protect: { cut: 0.40, blunt: 0.32, pierce: 0.34 }, mass: 8,  move: 0.05, regen: 0.05, poise: 0.08, durability: 0.85, brittle: 1.0, thorns: 0.5 },   // thorny: blows on it tear the striker's own armour
+  stormsteel:{ name: 'Stormsteel',color: '#6a5fd0', cost: 4, protect: { cut: 0.50, blunt: 0.36, pierce: 0.44 }, mass: 10, move: 0.07, regen: 0.08, poise: 0.10, durability: 0.95, brittle: 1.0, shock: 0.15 },   // charged: a striker may be jolted and stunned
 };
 
 // Modest ancestry tradeoffs (placeholder): small nudges to regen and stagger resistance only.
@@ -277,7 +281,7 @@ const rules = {
     return {
       id: this.id, slots: SLOTS,
       armorPoints: Object.fromEntries(SLOTS.map((sl) => [sl, Object.fromEntries(Object.entries(MATERIALS).map(([k, m]) => [k, Math.round(armorPts(sl, m))]))])),
-      materials: Object.fromEntries(Object.entries(MATERIALS).map(([k, m]) => [k, { name: m.name, cost: m.cost, protect: m.protect, mass: m.mass, move: m.move, regen: m.regen, poise: m.poise, durability: m.durability, brittleVsBlunt: m.brittle, color: m.color, staminaPool: m.stamina ?? 0, power: m.power ?? 0, exertion: m.exertion ?? 0, ward: !!m.ward }])),
+      materials: Object.fromEntries(Object.entries(MATERIALS).map(([k, m]) => [k, { name: m.name, cost: m.cost, protect: m.protect, mass: m.mass, move: m.move, regen: m.regen, poise: m.poise, durability: m.durability, brittleVsBlunt: m.brittle, color: m.color, staminaPool: m.stamina ?? 0, power: m.power ?? 0, exertion: m.exertion ?? 0, ward: !!m.ward, thorns: m.thorns ?? 0, shock: m.shock ?? 0 }])),
       ancestries: ANCESTRY_MODS, zoneMult: ZONE_MULT, zoneSlot: ZONE_SLOT,
     };
   },

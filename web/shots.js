@@ -30,7 +30,29 @@ function build(kind) {
   const R = RANGED[kind] ?? RANGED.arrow, g = new THREE.Group(), col = new THREE.Color(R.color);
   const glow = (size, color, a = 1) => { const s = new THREE.Sprite(add(new THREE.SpriteMaterial({ map: GLOW, color, opacity: a }))); s.scale.setScalar(size); g.add(s); return s; };
   const v = { g, kind, glows: [], spin: null, bolt: null };
-  switch (kind) {
+  switch (R.look ?? kind) {
+    case 'ice': {   // hail: a cluster of jagged shards
+      const c = new THREE.Group(); g.add(c);
+      for (let k = 0; k < 5; k++) {
+        const s = new THREE.Mesh(new THREE.OctahedronGeometry(R.radius * (0.45 + 0.1 * k), 0), new THREE.MeshPhysicalMaterial({ color: '#e0f6ff', emissive: '#3a8fb8', emissiveIntensity: 0.5, roughness: 0.1, clearcoat: 1, flatShading: true }));
+        s.position.set(Math.sin(k * 2.4) * R.radius * 0.6, Math.cos(k * 1.7) * R.radius * 0.6, Math.sin(k * 3.1) * R.radius * 0.5); s.scale.set(0.6, 1.6, 0.6); c.add(s);
+      }
+      v.spin = c; v.glows.push(glow(R.radius * 4, '#bfeaff', 0.7));
+      break;
+    }
+    case 'orb': {   // aero, bio, holy, drain: a glowing core in its own colour
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(R.radius * 0.7, 1), add(new THREE.MeshBasicMaterial({ color: col.clone().lerp(new THREE.Color('#ffffff'), 0.5) })));
+      g.add(core); v.spin = core;
+      v.glows.push(glow(R.radius * (kind === 'holy' ? 7 : 5), R.color), glow(R.radius * 2.4, '#ffffff', 0.8));
+      break;
+    }
+    case 'rock':
+    case 'meteor': {   // quake's boulder, meteor's burning rock
+      const core = new THREE.Mesh(new THREE.DodecahedronGeometry(R.radius, 0), new THREE.MeshStandardMaterial({ color: kind === 'meteor' ? '#3a2a22' : '#7a5a3a', emissive: kind === 'meteor' ? '#a02a08' : '#000000', emissiveIntensity: 0.8, roughness: 0.95, flatShading: true }));
+      g.add(core); v.spin = core;
+      if (kind === 'meteor') v.glows.push(glow(R.radius * 6, '#ff5a1a'), glow(R.radius * 3, '#ffc060'));
+      break;
+    }
     case 'fireball': {
       const core = new THREE.Mesh(new THREE.IcosahedronGeometry(R.radius * 0.8, 1), add(new THREE.MeshBasicMaterial({ color: '#ffd080' })));
       g.add(core); v.spin = core;
@@ -88,7 +110,11 @@ export class ShotView {
       const flick = 0.85 + 0.15 * Math.sin(this.t * 37 + p.id) * Math.sin(this.t * 13.7);
       for (const s of v.glows) s.material.opacity = Math.min(1, flick);
       if (p.kind === 'fireball' && Math.random() < 0.8) this.emit(at, Math.random() < 0.5 ? '#ff8a2a' : '#ffd060', 2, 0.6, -1.2);
-      if (p.kind === 'iceball' && Math.random() < 0.6) this.emit(at, '#e0f8ff', 1, 0.4, 4);
+      if ((p.kind === 'iceball' || p.kind === 'hail') && Math.random() < 0.6) this.emit(at, '#e0f8ff', 1, 0.4, 4);
+      if (p.kind === 'meteor' && Math.random() < 0.9) this.emit(at, Math.random() < 0.5 ? '#ff6a1a' : '#ffd060', 3, 0.8, -1);
+      if (p.kind === 'bio' && Math.random() < 0.5) this.emit(at, '#a8e060', 1, 0.3, -0.5);
+      if (p.kind === 'quake' && Math.random() < 0.5) this.emit(at, '#a08060', 1, 0.6, 8);
+      if ((p.kind === 'aero' || p.kind === 'holy' || p.kind === 'drain') && Math.random() < 0.5) this.emit(at, RANGED[p.kind].color, 1, 0.5, 0);
       if (v.bolt) this.zigzag(v, at, _v);
       // trail
       v.hist.unshift(at); if (v.hist.length > TRAIL_N) v.hist.length = TRAIL_N;
@@ -131,6 +157,13 @@ export const SHOT_IMPACT = {
   fireball:  ['#ff8a2a', 34, 2.6, -1, '#ff7a1a'],
   iceball:   ['#e4f8ff', 30, 2.8, 7, '#8fdcff'],
   lightning: ['#e6deff', 30, 4.5, 2, '#b8a8ff'],
+  hail:      ['#e4f8ff', 36, 3.2, 8, '#bfeaff'],
+  aero:      ['#c8ffe0', 30, 4, 0, '#9ff0c8'],
+  bio:       ['#a8e060', 28, 1.6, -0.5, '#8fd14a'],
+  quake:     ['#a08060', 40, 3, 9, '#c09060'],
+  holy:      ['#fffbe8', 44, 3.5, 0, '#fff6d0'],
+  meteor:    ['#ff7a2a', 60, 4, 4, '#ff5a1a'],
+  drain:     ['#e070c0', 30, 2.4, 0, '#c04aa0'],
   arrow:     ['#d8c8a0', 10, 2.2, 9, '#ffe0a0'],
   crossbow:  ['#c8b890', 14, 2.6, 9, '#ffe0a0'],
   revolver:  ['#ffd27a', 16, 4, 9, '#fff0c0'],
