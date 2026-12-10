@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Steel Duel app icon: original art. Two crossed blades over a sand disc with a painted ring. -->
+  <defs>
+    <radialGradient id="sand" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#b89a6c"/><stop offset="1" stop-color="#6d5639"/></radialGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e6dfd2"/><stop offset="1" stop-color="#8e877b"/></linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="#1b1410"/>
+  <circle cx="128" cy="128" r="104" fill="url(#sand)"/>
+  <circle cx="128" cy="128" r="88" fill="none" stroke="#efe3c8" stroke-opacity=".7" stroke-width="5" stroke-dasharray="30 6 18 5"/>
+  <g transform="rotate(45 128 128)">
+    <polygon points="122,34 134,34 136,170 120,170" fill="url(#steel)"/>
+    <rect x="100" y="168" width="56" height="10" rx="3" fill="#c7a35a"/>
+    <rect x="122" y="178" width="12" height="34" rx="3" fill="#5a3d25"/>
+    <circle cx="128" cy="218" r="8" fill="#c7a35a"/>
+  </g>
+  <g transform="rotate(-45 128 128)">
+    <polygon points="122,34 134,34 136,170 120,170" fill="url(#steel)"/>
+    <rect x="100" y="168" width="56" height="10" rx="3" fill="#c7a35a"/>
+    <rect x="122" y="178" width="12" height="34" rx="3" fill="#5a3d25"/>
+    <circle cx="128" cy="218" r="8" fill="#c7a35a"/>
+  </g>
+  <circle cx="128" cy="128" r="10" fill="#c4402f" stroke="#1b1410" stroke-width="3"/>
+</svg>

@@ -1,0 +1,693 @@
+// A reactive duelist. No attack menu with fixed odds: every tick it reads the
+// (delayed) opponent, models their habits, and chooses footwork, facing, guard and
+// actions. Its personality only weights the choices; everything it does is driven
+// by what the other fighter is doing. All randomness is seeded.
+import { makeRng } from '../sim/rng.js';
+import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, weaponRange } from '../sim/catalog.js';
+import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
+
+// Fighting styles. The first six numbers are the temperament every style has; the rest are behaviour
+// levers, and a style that leaves one out gets the neutral value in STYLE_DEFAULTS (which is how the
+// original duelist, bruiser and fencer fight exactly as they always did).
+//   rangeBias    metres added to the distance it tries to hold (+ stands off, - crowds in)
+//   initiative   how readily it starts an exchange when in range (x the attack chance)
+//   patience     extra line quality it waits for before attacking unprovoked
+//   blockBias / evadeBias / stopBias   added to the appeal of each answer to an incoming strike
+//   feintWary    how much a history of enemy feints makes it hold its answer
+//   punishReach  how far out (m past its reach) it lunges at an opponent who whiffed or is staggered
+//   recoverAt / recoverUntil   stamina where it backs off to breathe, and where it comes back
+//   strafeKeep / strafeTime   chance to keep circling the same way, and how long each circle lasts
+//   lineNoise    randomness in which line it cuts (higher = less predictable)
+//   highBias     extra taste for head-height lines
+//   thinkMul     time between unprovoked decisions (lower = busier)
+//   press        when the opponent is near the fence: drive straight in and stop circling
+//   hitRun       seconds it backs out of reach after each of its own strikes
+//   rollBias     added to the appeal of rolling through an incoming strike (20 stamina, invulnerable)
+//   closeRange / closeChance / close   when and how it uses kicks, shoves, grabs, bashes up close
+export const STYLE_DEFAULTS = {
+  rangeBias: 0, initiative: 1, patience: 0, blockBias: 0, evadeBias: 0, stopBias: 0, feintWary: 1, punishReach: 0.1,
+  recoverAt: 0.22, recoverUntil: 0.45, strafeKeep: 0.75, strafeTime: [0.8, 2.2], lineNoise: 0.08, highBias: 0,
+  thinkMul: 1, press: 0, hitRun: 0, rollBias: 0, closeRange: 1.0, closeChance: 0.55, close: {},
+};
+export const PERSONALITIES = {
+  duelist:  { aggression: 0.55, caution: 0.5, feintRate: 0.35, grapple: 0.25, footwork: 0.65, armorTaste: 'balanced',
+    name: 'Duelist', blurb: 'Even-tempered. Keeps a measured distance, mixes feints in, picks balanced armor.' },
+  bruiser:  { aggression: 0.75, caution: 0.35, feintRate: 0.15, grapple: 0.5, footwork: 0.35, armorTaste: 'heavy',
+    name: 'Bruiser', blurb: 'Presses forward, grapples, trades hits. Likes big weapons and heavy armor.' },
+  fencer:   { aggression: 0.45, caution: 0.6, feintRate: 0.5, grapple: 0.15, footwork: 0.85, armorTaste: 'light',
+    name: 'Fencer', blurb: 'Light on its feet. Feints often, waits for openings, travels light.' },
+  counter:  { aggression: 0.35, caution: 0.75, feintRate: 0.15, grapple: 0.15, footwork: 0.6, armorTaste: 'balanced',
+    name: 'Counterpuncher', blurb: 'Waits just outside their reach, rarely starts anything, and punishes every miss.',
+    rangeBias: 0.15, initiative: 0.35, patience: 0.15, blockBias: 0.25, stopBias: 0.35, feintWary: 1.6, punishReach: 0.4, thinkMul: 1.4,
+    weapons: ['sword', 'longsword', 'spear', 'mace'], shield: 'heater',
+    stances: { hanging: 0.7, plow: 0.6, ox: 0.4, longpoint: 0.4, highfists: 0.5, wall: 0.3 } },
+  berserker: { aggression: 0.95, caution: 0.1, feintRate: 0.05, grapple: 0.3, footwork: 0.3, armorTaste: 'balanced',
+    name: 'Berserker', blurb: 'Never stops swinging. Crowds in, trades blows, and only breathes when it is spent.',
+    rangeBias: -0.2, initiative: 1.8, patience: -0.15, blockBias: -0.2, evadeBias: -0.15, rollBias: -0.2, stopBias: 0.5, feintWary: 0.3,
+    recoverAt: 0.14, recoverUntil: 0.35, thinkMul: 0.55, press: 0.8, highBias: 0.1, closeChance: 0.4, close: { shove: 0.2, kick: 0.1, step: -0.3 },
+    weapons: ['axe', 'mace', 'hatchet', 'greataxe'], shield: 'round',
+    stances: { roof: 0.8, tail: 0.6, brawler: 0.7, ox: 0.2 } },
+  trickster: { aggression: 0.5, caution: 0.55, feintRate: 0.8, grapple: 0.2, footwork: 0.9, armorTaste: 'balanced',
+    name: 'Trickster', blurb: 'Feints constantly, switches direction, and never throws the same line twice in a row.',
+    strafeKeep: 0.4, strafeTime: [0.35, 1.0], lineNoise: 0.18, feintWary: 1.2, rollBias: 0.25, thinkMul: 0.8, close: { kick: 0.3, step: 0.2 },
+    weapons: ['sword', 'hatchet', 'spear', 'longsword'], shield: 'heater',
+    stances: { gate: 0.7, hip: 0.6, ox: 0.4, plow: 0.4, hanging: 0.3 } },
+  grappler: { aggression: 0.7, caution: 0.4, feintRate: 0.15, grapple: 1.0, footwork: 0.45, armorTaste: 'heavy',
+    name: 'Grappler', blurb: 'Walks through the weapon to grab, shove and throw. Pins people on the fence.',
+    rangeBias: -0.5, initiative: 0.8, press: 0.7, recoverAt: 0.12, recoverUntil: 0.3, closeRange: 1.3, closeChance: 0.85, close: { grapple: 0.6, shove: 0.35, kick: 0.1, step: -0.6 },
+    weapons: ['hatchet', 'mace', 'sword', 'axe'], shield: 'buckler',
+    stances: { brawler: 0.8, highfists: 0.7, hip: 0.4, plow: 0.3 } },
+  sentinel: { aggression: 0.4, caution: 0.95, feintRate: 0.1, grapple: 0.2, footwork: 0.25, armorTaste: 'heavy',
+    name: 'Sentinel', blurb: 'Shield up, slow steps forward. Blocks first, bashes the guard open, then strikes.',
+    initiative: 0.6, patience: 0.05, blockBias: 0.55, evadeBias: -0.35, rollBias: -0.5, recoverAt: 0.3, recoverUntil: 0.6, thinkMul: 1.2, closeChance: 0.7, close: { bash: 0.6, step: -0.3 },
+    weapons: ['spear', 'sword', 'mace', 'axe'], shield: 'round',
+    stances: { wall: 0.9, ox: 0.4, longpoint: 0.3 } },
+  skirmisher: { aggression: 0.6, caution: 0.6, feintRate: 0.3, grapple: 0.05, footwork: 1.0, armorTaste: 'balanced',
+    name: 'Skirmisher', blurb: 'Hit and run: darts in for one strike, then backs out of reach before the answer comes.',
+    initiative: 1.3, evadeBias: 0.1, rollBias: 0.35, hitRun: 1.0, strafeKeep: 0.6, close: { step: 0.7, kick: -0.2 },
+    weapons: ['spear', 'sword', 'hatchet', 'longsword'], shield: 'heater',
+    stances: { longpoint: 0.8, hip: 0.5, gate: 0.4, tail: 0.3 } },
+};
+// A style with every lever filled in. Unknown ids fall back to the duelist.
+export function styleOf(id) {
+  const p = PERSONALITIES[id] ?? PERSONALITIES.duelist;
+  return { ...STYLE_DEFAULTS, ...p, close: { ...(p.close ?? {}) } };
+}
+
+const LINES = [];
+for (const style of ATTACK_STYLES) for (const height of ATTACK_HEIGHTS) {
+  if (style === 'overhead' && height === 'low') continue; // not a real cut
+  LINES.push({ style, height, key: `${style}:${height}` });
+}
+
+// The guard a defender needs to stop a line. Swings from the attacker's right land on my left.
+export function guardFor(style, height) {
+  const side = style === 'diag_r' || style === 'horizontal_r' ? -1 : style === 'diag_l' || style === 'horizontal_l' ? 1 : 0;
+  if (style === 'overhead') return [1, 0];
+  if (style === 'thrust') return [height === 'high' ? 0.5 : height === 'low' ? -1 : 0, 0];
+  if (height === 'high') return style.startsWith('horizontal') ? [0.4, side] : [1, side * 0.6];
+  if (height === 'low') return style === 'diag_l' ? [-0.5, 1] : [-1, side];
+  return [0, side];
+}
+
+const gdist = (g, h, s) => Math.hypot(g[0] - h, g[1] - s);
+
+// How much each temperament likes each stance, and what each kind of weapon adds. Scored with noise
+// from its own seeded stream, so adding stances never changes the rest of the fighter's choices.
+const STANCE_TASTE = {
+  duelist: { ox: 0.6, plow: 0.5, hanging: 0.45, longpoint: 0.4, hip: 0.25, highfists: 0.5, brawler: 0.3 },
+  bruiser: { roof: 0.6, tail: 0.5, wall: 0.55, brawler: 0.6, ox: 0.2, hip: 0.3, highfists: 0.3 },
+  fencer:  { gate: 0.55, plow: 0.5, hip: 0.5, ox: 0.4, longpoint: 0.5, hanging: 0.3, highfists: 0.5, brawler: 0.2 },
+};
+const HEAVY = new Set(['axe', 'greataxe', 'maul', 'mace', 'hatchet']);
+const POLES = new Set(['spear', 'halberd', 'staff']);
+function stanceGearTaste(weapon, shield, id) {
+  let b = 0;
+  if (HEAVY.has(weapon)) b += { roof: 0.3, tail: 0.2, hip: 0.1 }[id] ?? 0;
+  if (POLES.has(weapon)) b += { longpoint: 0.4, hip: 0.2, tail: 0.1 }[id] ?? 0;
+  if (weapon === 'sword' || weapon === 'longsword') b += { ox: 0.2, plow: 0.2, hanging: 0.15, roof: 0.1 }[id] ?? 0;
+  if (weapon === 'dagger') b += { plow: 0.3, hip: 0.25 }[id] ?? 0;
+  if ((SHIELDS[shield]?.radius ?? 0) >= 0.3) b += { wall: 0.35, ox: 0.1 }[id] ?? 0;
+  return b;
+}
+
+export function createReactiveAgent({ seed = 1, name = 'Reactive', personality = 'duelist', identity = null, build = null } = {}) {
+  const P = styleOf(personality);
+  const rng = makeRng(seed);
+  const stanceRng = makeRng((seed ^ 0x57a4ce) >>> 0);
+  const potionRng = makeRng((seed ^ 0x9071f) >>> 0);   // its own stream, so the flask pick never shifts the fight's dice
+  const potionLog = [];                                // flasks picked in earlier rounds (survives reset)
+  let mem;
+
+  const resetMemory = () => {
+    mem = {
+      lastEventTick: -1,
+      oppLines: {},           // what the opponent throws at me
+      myLines: {},            // outcome of my lines: { tries, hits, stopped }
+      oppAttacks: 0, oppFeints: 0,
+      windupsWatched: 0, oppReacted: 0, // did they move their guard while I wound up?
+      watching: null,
+      oppEvades: 0, oppBlocks: 0, oppGrabs: 0,
+      handledOppSeq: null,    // which opponent action we already answered
+      plan: null, planUntil: 0,
+      nextThink: 0, strafe: rng.chance(0.5) ? 1 : -1, strafeUntil: 0,
+      lastGuard: [0, 0], idleGuardHeld: 0,
+      readForFeint: false,
+      retreatUntil: 0,
+    };
+  };
+  resetMemory();
+
+  function lineStats(key) {
+    const s = mem.myLines[key] ?? { tries: 0, hits: 0, stopped: 0 };
+    return (s.hits + 1) / (s.tries + 2); // Beta(1,1) prior
+  }
+
+  function ingestEvents(obs) {
+    const meId = obs.me.id;
+    for (const e of obs.events) {
+      if (e.tick <= mem.lastEventTick) continue;
+      if (e.type === 'action' && e.who !== meId && (e.kind === 'attack' || e.kind === 'counter')) {
+        mem.oppAttacks++;
+        const k = `${e.style}:${e.height}`;
+        mem.oppLines[k] = (mem.oppLines[k] ?? 0) + 1;
+      }
+      if (e.type === 'feint' && e.who !== meId) mem.oppFeints++;
+      if (e.type === 'action' && e.who !== meId && e.kind === 'evade') mem.oppEvades++;
+      if (e.type === 'action' && e.who !== meId && e.kind === 'grapple') mem.oppGrabs++;
+      if (e.type === 'action' && e.who === meId && (e.kind === 'attack' || e.kind === 'counter')) {
+        const k = `${e.style}:${e.height}`;
+        (mem.myLines[k] ??= { tries: 0, hits: 0, stopped: 0 }).tries++;
+        mem.watching = { tick: e.tick, guard0: null, reacted: false };
+      }
+      if (e.type === 'hit' && e.who === meId) { const s = mem.myLines[`${e.style}:${e.height}`]; if (s) s.hits++; }
+      if ((e.type === 'block' || e.type === 'parry' || e.type === 'glance') && e.who !== meId) {
+        mem.oppBlocks++;
+        const s = mem.myLines[`${e.style}:${e.height}`]; if (s) s.stopped++;
+      }
+    }
+    if (obs.events.length) mem.lastEventTick = obs.events[obs.events.length - 1].tick;
+  }
+
+  // Track whether the opponent visibly reacts to my windups (feint bait).
+  function watchReaction(obs) {
+    const w = mem.watching;
+    const a = obs.me.action;
+    if (!w) return;
+    if (!w.guard0) w.guard0 = [obs.opp.guard.h, obs.opp.guard.s];
+    if (Math.hypot(obs.opp.guard.h - w.guard0[0], obs.opp.guard.s - w.guard0[1]) > 0.5 || obs.opp.action?.kind === 'evade') w.reacted = true;
+    if (!a || a.phase !== 'windup') {
+      mem.windupsWatched++;
+      if (w.reacted) mem.oppReacted++;
+      mem.watching = null;
+    }
+  }
+
+  // How well the opponent's current guard (and shield) covers a line, 0..1.
+  function coverage(obs, line) {
+    const g = guardFor(line.style, line.height);
+    const d = gdist(g, obs.opp.guard.h, obs.opp.guard.s);
+    let c = Math.max(0, 1 - d / 1.2);
+    const sh = obs.opp.shield;
+    if (sh && sh.radius > 0 && (obs.opp.shieldRaise ?? 1) > 0.5 && !obs.opp.shieldBroken) {
+      // a shield sits on the left arm and covers my right-side swings into their left well
+      const onShieldSide = g[1] <= 0 && line.height !== 'low';
+      c = Math.min(1, c + (onShieldSide ? 0.25 : 0.08) * (sh.radius / 0.3) + (line.style === 'thrust' ? 0.15 : 0));
+    }
+    return c;
+  }
+
+  function weaponTaste(weapon, line) {
+    const t = {
+      sword: { thrust: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.05, horizontal_l: 0.0, overhead: 0.05 },
+      longsword: { thrust: 0.2, diag_r: 0.15, diag_l: 0.15, horizontal_r: 0.05, horizontal_l: 0.05, overhead: 0.1 },
+      mace: { overhead: 0.2, diag_r: 0.15, diag_l: 0.08, horizontal_r: 0.08, horizontal_l: 0.0, thrust: -0.3 },
+      maul: { overhead: 0.25, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.2 },
+      axe: { overhead: 0.15, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.0, thrust: -0.4 },
+      greataxe: { overhead: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.3 },
+      hatchet: { diag_r: 0.2, horizontal_r: 0.12, overhead: 0.1, diag_l: 0.1, horizontal_l: 0.0, thrust: -0.5 },
+      spear: { thrust: 0.3, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.05 },
+      halberd: { thrust: 0.2, overhead: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05 },
+      unarmed: { thrust: 0.25, horizontal_r: 0.1, horizontal_l: 0.1, overhead: -0.3, diag_r: 0.0, diag_l: 0.0 },
+    }[weapon.id] ?? {};
+    let v = t[line.style] ?? 0;
+    // blunt weapons love heads; cutters like the open legs of a shield-user
+    if (weapon.damage.blunt > 1 && line.height === 'high') v += 0.12;
+    if (line.height === 'low') v -= 0.05;
+    if (line.height === 'high') v += P.highBias;
+    return v;
+  }
+
+  function bestLine(obs, exclude) {
+    let best = null, bestScore = -Infinity, scored = [];
+    for (const line of LINES) {
+      if (exclude && line.key === exclude) continue;
+      const open = 1 - coverage(obs, line);
+      const learned = lineStats(line.key);
+      const score = open * 0.6 + learned * 0.35 + weaponTaste(obs.me.weapon, line) + rng.range(-P.lineNoise, P.lineNoise);
+      scored.push([line, score]);
+      if (score > bestScore) { bestScore = score; best = line; }
+    }
+    return { line: best, score: bestScore, scored };
+  }
+
+  // A line on the far side from `line`, for feint -> real strike.
+  function oppositeLine(line) {
+    const flip = { diag_r: 'diag_l', diag_l: 'diag_r', horizontal_r: 'horizontal_l', horizontal_l: 'horizontal_r', overhead: 'thrust', thrust: 'overhead' };
+    const h = { high: 'low', low: 'high', mid: 'high' }[line.height];
+    const style = flip[line.style];
+    return { style, height: style === 'overhead' && h === 'low' ? 'high' : h };
+  }
+
+  const WEAPON_PREFS = {
+    duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword'],
+    bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe'],
+    fencer: ['sword', 'spear', 'longsword', 'hatchet'],
+  };
+
+  // Pick ancestry, inspiration and loadout from the published rules and the shared gear budget.
+  // Ancestry is scored on its (modest) published modifiers; inspiration is a look-only pick
+  // and never enters a score. Forced parts (test presets) are respected and budgeted around.
+  function chooseLoadout(ctx) {
+    const rules = ctx.rules;
+    const force = ctx.constraints?.force ?? {};
+    const budget = ctx.budget ?? Infinity;   // no gear limit: null/undefined budget means free choice
+    const prefs = build?.weapons ?? P.weapons ?? WEAPON_PREFS[personality] ?? WEAPON_PREFS.duelist;
+    // a forced shield means a free hand: only one-handed weapons are on the table then
+    const pool = force.shield && force.shield !== 'none' && !force.weapon ? prefs.filter((id) => WEAPONS[id]?.hands === 1) : prefs;
+    const weapon = force.weapon ?? pool[Math.floor(rng.range(0, Math.min(3, pool.length)))];
+    const w = WEAPONS[weapon];
+    let shield = force.shield ?? 'none';
+    if (force.shield === undefined && w.hands === 1) shield = build?.shield ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
+    const foeW = ctx.opponent?.force?.weapon ? WEAPONS[ctx.opponent.force.weapon] : null;
+    const oppBlunt = !!foeW && (foeW.damage.blunt ?? 0) > 1;
+    const W = {
+      light:    { prot: 0.8, move: 2.2, regen: 1.6, poise: 0.3 },
+      balanced: { prot: 1.0, move: 1.4, regen: 1.0, poise: 0.5 },
+      heavy:    { prot: 1.3, move: 0.7, regen: 0.6, poise: 0.9 },
+    }[P.armorTaste];
+    // ancestry: a small modifier, scored like any other tradeoff, plus noise so rosters vary
+    let ancestry = 'human', bestA = -Infinity;
+    for (const [id, m] of Object.entries(rules.ancestries ?? { human: { regen: 1, poise: 0 } })) {
+      const sc = (m.regen - 1) * 10 * W.regen + m.poise * 10 * W.poise + rng.range(-0.25, 0.25);
+      if (sc > bestA) { bestA = sc; ancestry = id; }
+    }
+    const inspIds = Object.keys(INSPIRATIONS);
+    const inspiration = inspIds[Math.floor(rng.range(0, inspIds.length)) % inspIds.length];
+
+    const slots = rules.slots;
+    const slotProtW = { head: 1.4, torso: 1.2, legs: 0.8 };
+    const slotMoveW = { head: 0.3, torso: 0.8, legs: 1.6 };
+    const armor = { ...(force.armor ?? {}) };
+    const why = {};
+    let spent = (w.cost ?? 0) + (SHIELDS[shield]?.cost ?? 0);
+    for (const m of Object.values(armor)) if (m) spent += rules.materials[m]?.cost ?? 0;
+    // Armor is bought as a set: one material across the free slots, or that material with one odd piece
+    // (another material, or bare). Each corner has its own taste for each material, held across slots, so
+    // sets come out coherent and rosters still vary.
+    const share = { head: 0.15, torso: 0.55, legs: 0.30 };
+    const aff = Object.fromEntries(Object.keys(rules.materials).map((id) => [id, rng.range(-0.3, 0.3)]));
+    for (const [m, b] of Object.entries(build?.armor ?? {})) aff[m] = (aff[m] ?? 0) + b;   // its standing build
+    const slotScore = (slot, id) => {
+      if (!id) return 0;
+      const m = rules.materials[id], p = m.protect;
+      const prot = oppBlunt ? p.blunt * 0.6 + p.cut * 0.2 + p.pierce * 0.2 : p.cut * 0.45 + p.pierce * 0.35 + p.blunt * 0.2;
+      const sh = (share[slot] ?? 0.33) * 3;   // the special qualities count by how much of the body the piece covers
+      return prot * W.prot * (slotProtW[slot] ?? 1) - m.move * 4 * W.move * (slotMoveW[slot] ?? 1) - m.regen * 2.5 * W.regen + m.poise * W.poise - m.cost * 0.05
+        + sh * ((m.staminaPool ?? 0) / 45 * 0.22 * W.regen + (m.power ?? 0) * 0.9 * (0.4 + P.aggression) - (m.exertion ?? 0) * 0.5 * W.regen + (m.ward ? 0.3 * W.prot : 0))
+        + aff[id];
+    };
+    const free = slots.filter((sl) => !(sl in armor));
+    for (const sl of slots) if (sl in armor) why[sl] = `forced ${armor[sl] ?? 'bare'}`;
+    let pick = Object.fromEntries(free.map((sl) => [sl, null])), pickS = -Infinity, pickNote = 'bare: no set fits the budget';
+    const mats = Object.keys(rules.materials);
+    const consider = (asg, bonus, note) => {
+      let cost = 0, sc = bonus;
+      for (const sl of free) { if (asg[sl]) cost += rules.materials[asg[sl]].cost; sc += slotScore(sl, asg[sl]); }
+      if (spent + cost > budget || sc <= pickS) return;
+      if (new Set(slots.map((sl) => (sl in asg ? asg[sl] : armor[sl]) ?? 'bare')).size > 2) return;   // a forced piece is the odd one
+      pick = asg; pickS = sc; pickNote = note;
+    };
+    if (free.length) consider(Object.fromEntries(free.map((sl) => [sl, null])), 0, 'bare');
+    for (const set of mats) {
+      const full = Object.fromEntries(free.map((sl) => [sl, set]));
+      consider(full, free.length >= 3 ? 0.25 : 0.1, `${set} set`);
+      if (free.length < 2) continue;
+      for (const sl of free) for (const odd of [null, ...mats]) {
+        if (odd === set) continue;
+        consider({ ...full, [sl]: odd }, 0, `${set} set, ${odd ?? 'bare'} ${sl}`);
+      }
+    }
+    for (const sl of free) {
+      armor[sl] = pick[sl];
+      if (pick[sl]) spent += rules.materials[pick[sl]].cost;
+      why[sl] = `${pick[sl] ?? 'bare'}: ${pickNote} (scored ${pickS.toFixed(2)})`;
+    }
+    // stance: the corner's own pick when it fits this gear, else scored from temperament and weapon
+    const lo = { weapon, shield };
+    const asked = force.stance ?? ctx.prefs?.stance ?? null;
+    let stance = null;
+    if (asked && stanceFits(asked, lo)) { stance = asked; why.stance = force.stance ? `forced ${asked}` : `${asked}: the corner's own pick`; }
+    else {
+      const base = P.stances ?? STANCE_TASTE[personality] ?? STANCE_TASTE.duelist;
+      const taste = build?.stance ? { ...base, [build.stance]: (base[build.stance] ?? 0.1) + 0.7 } : base;
+      let bestS = -Infinity;
+      for (const id of stancesFor(lo)) {
+        const sc = (taste[id] ?? 0.1) + stanceGearTaste(weapon, shield, id) + stanceRng.range(-0.3, 0.3);
+        if (sc > bestS) { bestS = sc; stance = id; }
+      }
+      why.stance = `${stance} scored ${bestS.toFixed(2)}${asked ? ` (asked for ${asked}, which does not fit a ${weapon}${shield !== 'none' ? ' + ' + shield : ''})` : ''}`;
+    }
+    const edgedWeapon = ['sword','longsword','axe','greataxe','spear','dagger','hatchet'].includes(weapon);
+    // the weapon is forged from the metal the corner wears most (leather armour has no blade); a standing build can name one
+    const worn = Object.values(armor).filter((m) => m && BLADES[m]);
+    const mostWorn = worn.sort((x, y) => worn.filter((m) => m === y).length - worn.filter((m) => m === x).length)[0];
+    const wanted = build?.blade ?? mostWorn ?? 'steel';
+    const blade = BLADES[wanted] && (wanted !== 'obsidian' || edgedWeapon) ? wanted : 'steel';
+    return { ancestry, inspiration, weapon, blade, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+  }
+
+  // One flask a round. Personality and gear tilt it; a little variety between rounds.
+  function choosePotion(ctx) {
+    const lo = ctx.loadout ?? {}, W = WEAPONS[lo.weapon] ?? WEAPONS.unarmed;
+    const OW = WEAPONS[ctx.opponentLoadout?.weapon] ?? WEAPONS.unarmed;
+    const R = weaponRange(W.id), OR = weaponRange(OW.id);
+    const armorPieces = Object.values(lo.armor ?? {}).filter(Boolean).length;
+    const opts = [
+      ['mending', 0.8 + P.caution * 0.7 + P.patience * 0.3, 'a slow heal suits a patient fight'],
+      ['surge', 0.7 + P.aggression * 0.6, 'an instant heal to swing a close finish'],
+      ['haste', 0.5 + P.footwork * 0.7 + (R.cls === 'short' && OR.cls !== 'short' ? 0.45 : 0) + (R.cls === 'long' && OR.cls === 'short' ? 0.35 : 0),
+        R.cls === 'short' ? 'quick feet to get inside their reach' : R.cls === 'long' ? 'quick feet to keep them at the end of my reach' : 'quick feet to control the distance'],
+      ['wind', 0.55 + (W.hands === 2 ? 0.4 : 0) + P.aggression * 0.3 + (P.press ?? 0) * 0.3, W.hands === 2 ? 'a heavy weapon eats stamina' : 'more stamina to keep the pressure on'],
+      ['temper', armorPieces ? 0.25 + armorPieces * 0.14 + P.caution * 0.2 : 0, `${armorPieces} armor piece${armorPieces === 1 ? '' : 's'} worth keeping whole`],
+    ];
+    const last = potionLog[potionLog.length - 1];
+    const weighted = opts.map(([id, u, why]) => [[id, why], Math.max(0.01, u + (build?.flasks?.[id] ?? 0) * 0.6 - (id === last ? 0.25 : 0)) ** 3]);
+    const [id, why] = potionRng.weighted(weighted);
+    potionLog.push(id);
+    return { id, why: `${build ? build.name + ' build: ' : ''}${why}` };
+  }
+
+  // Should I drink now? Each flask has its moment; drinking leaves me open, so only with room to spare.
+  function potionMove(obs, d, stam) {
+    const me = obs.me, opp = obs.opp, p = me.potion;
+    if (!p || p.drunk || me.state !== 'idle') return null;
+    const armor = Object.values(me.armorCondition ?? {});
+    const want = {
+      surge: me.vitality < 55,
+      mending: me.vitality < 78,
+      haste: obs.t > 0.6,
+      wind: stam < 0.45,
+      temper: armor.some((c) => c > 0 && c < 0.65),
+    }[p.id];
+    if (!want) return null;
+    const oa = opp.action;
+    const oppBusy = opp.state === 'down' || opp.state === 'stagger' || (oa && oa.phase === 'recovery');
+    const safe = me.rollOpen > 0 || (d > opp.reach + 0.7 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) || (oppBusy && d > 1.1);
+    const urgent = p.id === 'surge' || (p.id === 'mending' && me.vitality < 50);
+    if (safe) return { action: { kind: 'drink' }, intent: 'drink', reason: me.rollOpen > 0 ? 'rolled clear — quick swig' : `${p.id === 'haste' ? 'room to breathe' : 'needed now'} — uncork the flask` };
+    if (urgent) return { move: [mem.strafe * 0.6, -1], intent: 'make space', reason: 'back off far enough to drink' };
+    return null;
+  }
+
+  function decide(obs) {
+    ingestEvents(obs);
+    watchReaction(obs);
+    const me = obs.me, opp = obs.opp, rel = obs.rel;
+    const t = obs.t;
+    const d = rel.distance;
+    const myReach = me.reach, oppReach = opp.reach;
+    const stam = me.stamina / me.staminaMax;
+    const out = { move: [0, 0], face: 'opponent', guard: mem.lastGuard, action: null, shield: 'up', intent: 'hold', reason: '' };
+    const feintSuspicion = (mem.oppFeints + 0.5) / (mem.oppAttacks + mem.oppFeints + 3);
+    const reactRate = (mem.oppReacted + 1) / (mem.windupsWatched + 3);
+
+    // --- clinch: throw if I'm the fresher one, else try to break
+    if (me.state === 'clinch') {
+      const oppStam = { fresh: 0.8, winded: 0.45, exhausted: 0.15 }[opp.staminaBucket];
+      if (me.clinch.t > 0.2 + rng.range(0, 0.25) && !me.clinch.choice) {
+        const throwIt = stam + P.grapple * 0.3 > oppStam + 0.1 || me.clinch.role === 'initiator';
+        out.action = { kind: throwIt ? 'throw' : 'break' };
+        out.intent = throwIt ? 'clinch-throw' : 'clinch-break';
+        out.reason = `stamina ${Math.round(stam * 100)}% vs opponent ${opp.staminaBucket}`;
+      } else out.intent = 'clinch';
+      return out;
+    }
+    if (me.state === 'dead' || me.state === 'down' || me.state === 'stagger') {
+      out.intent = me.state; out.guard = [0, 0];
+      out.move = [0, -1];
+      return out;
+    }
+
+    // --- read the opponent's action
+    const oa = opp.action;
+    const oppSwinging = oa && (oa.kind === 'attack' || oa.kind === 'counter');
+    const oppAux = oa && (oa.kind === 'kick' || oa.kind === 'shove' || oa.kind === 'bash' || oa.kind === 'grapple');
+    const oppVulnerable = (oa && oa.phase === 'recovery') || opp.state === 'stagger' || opp.state === 'down';
+    const seqKey = oa ? `${oa.kind}:${oa.style}:${oa.height}:${Math.round((t - oa.elapsed) * 20)}` : null;
+
+    // footwork defaults: hold my preferred range and circle
+    // Spacing follows the striking part of the weapon, not just its tip: an axe wants its head on the
+    // target, a sword the last two thirds of its blade. Inside that range only the haft lands.
+    const mySweet = me.sweet ?? myReach - 0.2;
+    const kite = myReach > oppReach + 0.08;
+    const baseD = kite ? Math.max(mySweet, (oppReach + myReach) / 2 + 0.05) : mySweet;
+    let wantD = baseD + P.rangeBias;
+    // hit and run: after a strike, get back out of their reach before coming in again
+    const retreating = t < mem.retreatUntil;
+    if (retreating) wantD = Math.max(wantD, oppReach + 0.45);
+    wantD = Math.max(Math.min(baseD, 0.55), wantD);   // crowding in never asks to stand inside them
+    // Weapon range: a long weapon never invites them inside its crowded distance; a short one wants to be
+    // inside, and against a long weapon it dives past the point to where the long one cannot swing.
+    const R = me.range ?? { cls: 'medium', crowded: 0, jammed: 0, close: 0 }, OR = opp.range ?? R;
+    if (R.cls === 'long') wantD = Math.max(wantD, R.crowded + 0.2);
+    else if (OR.cls === 'long' && !retreating) wantD = Math.min(wantD, Math.max(0.66, OR.jammed - 0.05));
+    else if (R.cls === 'short' && !retreating) wantD = Math.min(wantD, R.sweet - 0.08);
+    let fwd = Math.max(-1, Math.min(1, (d - wantD) * 2.2));
+    const crowdedNow = R.cls !== 'short' && d < R.crowded, jammedNow = d < R.jammed;
+    if (t > mem.strafeUntil) { mem.strafe = rng.chance(P.strafeKeep) ? mem.strafe : -mem.strafe; mem.strafeUntil = t + rng.range(P.strafeTime[0], P.strafeTime[1]); }
+    let side = mem.strafe * P.footwork * 0.6;
+    // pressing: when they are near the fence, walk straight at them and stop circling
+    if (P.press > 0 && obs.arena.oppWall < 1.6 && !retreating) { fwd = Math.max(fwd, P.press * Math.min(1, (d - 0.6) * 2)); side *= 1 - P.press; }
+    // circle toward the opponent's weapon-free (shield) side when they have no shield, else toward their weapon side
+    if (obs.arena.myWall < 1.3) {
+      // pinned near the fence: step off the line toward the centre
+      fwd = Math.max(fwd, 0.2);
+      side = mem.strafe;
+    }
+    out.move = [side, fwd];
+
+    // default guard: where their favourite lines land, nudged by my shield
+    const topOpp = Object.entries(mem.oppLines).sort((a, b) => b[1] - a[1])[0];
+    let idleGuard = topOpp ? guardFor(...topOpp[0].split(':')) : [0.2, 0];
+    if (me.shield.radius > 0) idleGuard = [idleGuard[0] * 0.7 + 0.15, idleGuard[1] * 0.5 + 0.1];
+    idleGuard = idleGuard.map((x) => x * 0.7);
+    // Out of their reach, settle into my stance; as the threat closes, drift toward the line I expect.
+    const st = STANCES[me.loadout?.stance];
+    if (st) {
+      const calm = Math.max(0, Math.min(1, (d - oppReach) / 0.8)) * 0.65 + 0.35 * (topOpp ? 0 : 1);
+      idleGuard = idleGuard.map((x, k) => x + (st.rest[k] - x) * Math.max(0.35, calm));
+    }
+    out.guard = idleGuard;
+
+    if (me.state === 'action') {
+      // committed; keep the shield arm sensible and keep pressing in
+      out.intent = `committed:${me.action.kind}`;
+      out.move = [0, me.action.phase === 'windup' ? 0.6 : 0];
+      if (P.hitRun > 0 && (me.action.kind === 'attack' || me.action.kind === 'counter') && me.action.phase !== 'windup') mem.retreatUntil = t + P.hitRun;
+      // If they started evading during my windup, abort into a feint.
+      if (me.action.phase === 'windup' && me.action.kind === 'attack' && oa?.kind === 'evade' && me.action.progress < 0.7) {
+        out.action = { kind: 'cancel' };
+        out.intent = 'cancel'; out.reason = 'opponent stepped out — pull the swing';
+      }
+      // Shield gone, one-hander in hand: now and then the free fist follows the swing in. Rolled once per swing, rare.
+      const swing = me.action.kind === 'attack' || me.action.kind === 'counter';
+      if (swing && me.action.phase !== 'recovery') mem.punchRolled = false;
+      if (swing && me.action.phase === 'recovery' && !mem.punchRolled && me.shieldBroken && me.weapon.hands !== 2 && me.weapon.id !== 'unarmed' && me.weapon.id !== 'knuckles') {
+        mem.punchRolled = true;
+        if (d < 1.15 && me.stamina >= 12 && rng.chance(0.14)) { out.action = { kind: 'punch' }; out.intent = 'punch'; out.reason = 'shield is gone — free fist follows the swing'; }
+      }
+      mem.lastGuard = out.guard;
+      return out;
+    }
+
+    // --- 0. the flask
+    const pm = potionMove(obs, d, stam);
+    if (pm && !(pm.action && (oppSwinging || oppAux) && d < oppReach + 0.55)) {
+      if (pm.move) out.move = pm.move;
+      if (pm.action) out.action = pm.action;
+      out.intent = pm.intent; out.reason = pm.reason; mem.lastGuard = out.guard;
+      return out;
+    }
+
+    // --- 1. answer an incoming strike
+    const threatRange = oppReach + 0.55;
+    if ((oppSwinging || oppAux) && d < threatRange && (oa.phase === 'windup' || oa.phase === 'active') && mem.handledOppSeq !== seqKey) {
+      const ow = opp.weapon;
+      const estWindup = oa.kind === 'counter' ? ow.windup * 0.55 : oppAux ? 0.2 : ow.windup;
+      const remaining = oa.phase === 'windup' ? estWindup * (1 - oa.progress) : 0.02;
+      // Feint-wary: wait for the strike to commit unless it is about to land
+      if (oa.phase === 'windup' && feintSuspicion * P.feintWary > 0.3 && oa.progress < 0.55 && remaining > 0.18 && rng.chance(0.8)) {
+        out.intent = 'read'; out.reason = `opponent feints ${Math.round(feintSuspicion * 100)}% — waiting on the ${oa.style ?? oa.kind}`;
+        out.guard = mem.lastGuard;
+        mem.lastGuard = out.guard;
+        return out;
+      }
+      mem.handledOppSeq = seqKey;
+      const options = [];
+      if (oppSwinging) {
+        const g = guardFor(oa.style, oa.height);
+        const travel = gdist(g, me.guard.h, me.guard.s) / (6 * me.profile.guardSpeedMul);
+        const inTime = travel < remaining + 0.04;
+        const heavyBlunt = ow.damage.blunt > 1 && ow.mass > 1.5;
+        // a shield block costs no stamina but chews up the shield: lean on it while it is sound, spare it once it cracks
+        const shCond = me.shield.radius > 0 ? (me.shieldCondition ?? 1) : 0;
+        let blockU = P.blockBias + (inTime ? 0.9 : 0.25) + P.caution * 0.3 + (me.shield.radius > 0 ? 0.45 - (1 - shCond) * 0.7 : 0) - (heavyBlunt && me.shield.radius === 0 ? 0.25 : 0) - (stam < 0.2 && me.shield.radius === 0 ? 0.3 : 0);
+        options.push([{ type: 'block', g }, blockU, `guard ${g.join(',')} for ${oa.style} ${oa.height} (${inTime ? 'in time' : 'late'})`]);
+        // evade: step back out of their reach, or sidestep a thrust/overhead
+        const sidestep = oa.style === 'thrust' || oa.style === 'overhead';
+        const away = oa.style === 'diag_r' || oa.style === 'horizontal_r' ? 1 : -1; // their right swing comes from my left
+        const dir = sidestep ? [mem.strafe, 0.1] : [away * 0.3, -1];
+        let evU = P.evadeBias + P.footwork * 0.7 + (heavyBlunt ? 0.25 : 0) + (remaining > 0.12 ? 0.2 : -0.3) - (obs.arena.myWall < 1.2 && !sidestep ? 0.6 : 0) - (stam < 0.15 ? 0.5 : 0) + mem.oppEvades * 0;
+        options.push([{ type: 'evade', dir }, evU, `${sidestep ? 'sidestep' : 'back-step'} the ${oa.style}`]);
+        // roll: 20 stamina for a long stretch of invulnerability, past their flank and into a free strike
+        if (me.stamina >= 22) {
+          const rollU = P.rollBias + 0.2 + P.footwork * 0.45 + (heavyBlunt ? 0.3 : 0) + (inTime ? -0.15 : 0.35) + (remaining > 0.04 ? 0.1 : -0.4)
+            - (obs.arena.myWall < 1.0 ? 0.4 : 0) - (me.profile.moveSpeedMul < 0.7 ? 0.35 : 0) - (stam < 0.35 ? 0.4 : 0);
+          options.push([{ type: 'roll', dir: [mem.strafe * 0.85, 0.35] }, rollU, `roll through the ${oa.style} to their ${mem.strafe > 0 ? 'left' : 'right'}`]);
+        }
+        // stop-hit: beat their slower windup with a fast thrust or jab
+        const myFast = me.weapon.windup * 0.9 / me.profile.actionSpeedMul / (R.quick ?? 1) * (crowdedNow ? 1.5 : 1);
+        if (oa.phase === 'windup' && myFast + 0.12 < remaining && d < myReach + 0.1 && !jammedNow && stam > 0.3) {
+          options.push([{ type: 'stophit' }, P.stopBias + P.aggression * 0.9 + 0.2, `their windup is slow (${remaining.toFixed(2)}s) — stop-hit`]);
+        }
+      } else {
+        // kicks/shoves/grabs: step back or strike first
+        options.push([{ type: 'evade', dir: [mem.strafe * 0.5, -1] }, 0.7 + P.footwork * 0.3, `slip the ${oa.kind}`]);
+        if (d < myReach && !jammedNow) options.push([{ type: 'stophit' }, P.aggression * 0.8, `hit them as they come in for the ${oa.kind}`]);
+        options.push([{ type: 'block', g: [0, -0.3] }, 0.35 + (me.shield.radius > 0 ? 0.3 : 0), `brace for the ${oa.kind}`]);
+      }
+      const choice = rng.weighted(options.map(([o, u, why]) => [[o, why], Math.max(0.01, u) ** 3]));
+      const [o, why] = choice;
+      if (o.type === 'block') { out.guard = o.g; out.intent = 'block'; out.reason = why; out.move = [0, Math.min(0, fwd)]; }
+      if (o.type === 'evade') { out.action = { kind: 'evade', dir: o.dir }; out.intent = 'evade'; out.reason = why; }
+      if (o.type === 'roll') { out.action = { kind: 'roll', dir: o.dir }; out.intent = 'roll'; out.reason = why; }
+      if (o.type === 'stophit') {
+        const line = me.weapon.id === 'mace' || me.weapon.id === 'maul' ? { style: 'diag_r', height: 'high' } : { style: 'thrust', height: 'mid' };
+        out.action = { kind: 'attack', ...line }; out.intent = 'stop-hit'; out.reason = why;
+      }
+      mem.blockHoldUntil = t + 0.45;
+      mem.lastGuard = out.guard;
+      return out;
+    }
+    // keep a block up while their strike is still live
+    if (oppSwinging && t < (mem.blockHoldUntil ?? 0)) {
+      out.guard = mem.lastGuard; out.intent = 'block'; out.move = [0, Math.min(0, fwd)];
+      return out;
+    }
+    if (mem.handledOppSeq && !oa) mem.handledOppSeq = null;
+
+    // --- 2. punish: counter window, or they're open
+    // A long weapon with its power shove ready drives a foe who got inside straight back out to its range.
+    const heave = R.cls === 'long' && me.heaveIn === 0 && d < R.crowded + 0.15 && me.stamina >= 40;
+    if (heave && (jammedNow || me.counterOpen > 0 || oppVulnerable || rng.chance(0.35))) {
+      out.action = { kind: 'shove', power: true }; out.intent = 'power shove';
+      out.reason = `they got inside the ${me.weapon.name.toLowerCase()} — drive them off with the haft`; return out;
+    }
+    // too close to swing a long weapon: the opening is answered with the boot or the shield instead
+    if (jammedNow && (me.counterOpen > 0 || oppVulnerable) && stam > 0.12) {
+      out.action = { kind: me.shield.radius > 0 && rng.chance(0.5) ? 'bash' : rng.chance(0.6) ? 'kick' : 'shove' };
+      out.intent = out.action.kind; out.reason = `opening, but too close for the ${me.weapon.name.toLowerCase()} — ${out.action.kind} instead`;
+      return out;
+    }
+    // out of a roll: the next strike costs nothing and comes fast
+    if (me.rollOpen > 0 && d < myReach + 0.3 && !jammedNow) {
+      const { line } = bestLine(obs);
+      out.action = { kind: 'attack', style: line.style, height: line.height };
+      out.intent = 'roll strike'; out.reason = `rolled clear — free ${line.style} ${line.height} while they turn`;
+      return out;
+    }
+    if (me.counterOpen > 0 && d < myReach + 0.25 && stam > 0.1) {
+      const { line } = bestLine(obs);
+      out.action = { kind: 'counter', style: line.style, height: line.height };
+      out.intent = 'counter'; out.reason = `counter window ${me.counterOpen.toFixed(2)}s — ${line.style} ${line.height} at the open line`;
+      return out;
+    }
+    if (oppVulnerable && d < myReach + P.punishReach && stam > 0.15) {
+      const { line } = bestLine(obs);
+      out.action = { kind: 'attack', style: line.style, height: line.height };
+      out.intent = 'punish'; out.reason = `opponent ${opp.state === 'action' ? 'recovering' : opp.state} — ${line.style} ${line.height}`;
+      return out;
+    }
+
+    // A raised shield tires the arm: rest it while recovering at a safe distance, otherwise keep it up.
+    const restShield = me.shield.radius > 0 && mem.recovering && d > oppReach + 1.0 && !oppSwinging;
+    if (restShield) out.shield = 'down';
+    // --- 3. take the initiative (unless I'm winded: back off and breathe, with hysteresis)
+    if (stam < P.recoverAt) mem.recovering = true;
+    else if (stam > P.recoverUntil) mem.recovering = false;
+    if (mem.recovering) {
+      out.move = [mem.strafe * 0.7, d < oppReach + 0.6 ? -0.9 : 0];
+      out.intent = 'recover'; out.reason = `stamina ${Math.round(stam * 100)}% — back off and breathe`;
+      mem.lastGuard = out.guard;
+      return out;
+    }
+    const think = t >= mem.nextThink;
+    if (!think) { mem.lastGuard = out.guard; out.intent = retreating ? 'fall back' : kite ? 'keep range' : 'close in'; return out; }
+    mem.nextThink = t + rng.range(0.12, 0.42) * (1.3 - P.aggression) * P.thinkMul;
+    if (retreating) {
+      out.intent = 'fall back'; out.reason = 'struck once — out of reach before the answer comes';
+      mem.lastGuard = out.guard; return out;
+    }
+
+    const turtle = mem.oppBlocks >= 2 && mem.oppBlocks > (mem.oppAttacks * 0.8);
+    const oppNearWall = obs.arena.oppWall < 1.4;
+    // close quarters: grapple, shove, kick, bash
+    // A long weapon crowded in close has to fight its way back out: kicks, shoves, bashes, a step back.
+    // A short weapon is at home here and mostly just keeps stabbing (only grapplers still go for the clinch).
+    const closeAt = R.cls === 'long' ? Math.max(P.closeRange, R.crowded) : R.cls === 'short' ? Math.min(P.closeRange, 0.8) : P.closeRange;
+    if (heave && rng.chance(0.8)) {
+      out.action = { kind: 'shove', power: true }; out.intent = 'power shove';
+      out.reason = `they got inside the ${me.weapon.name.toLowerCase()} — drive them off with the haft`; return out;
+    }
+    if (d < closeAt && stam > 0.2) {
+      const cb = P.close, longCramp = R.cls === 'long' ? (jammedNow ? 0.9 : 0.5) : 0;
+      const wname = me.weapon.name.toLowerCase();
+      const opts = [
+        [{ kind: 'shove' }, (cb.shove ?? 0) + 0.4 + longCramp + (oppNearWall ? 0.6 : 0) + (me.weapon.hands === 2 ? 0.3 : 0), oppNearWall ? 'shove them into the fence' : longCramp ? `shove them back out to ${wname} range` : 'make space'],
+        [{ kind: 'grapple' }, (cb.grapple ?? 0) + P.grapple * (turtle ? 1.4 : 0.8) + (opp.staminaBucket !== 'fresh' ? 0.3 : 0), turtle ? 'they turtle — grab them' : 'clinch up close'],
+        [{ kind: 'kick' }, (cb.kick ?? 0) + 0.35 + longCramp + (opp.shield.radius > 0 ? 0.2 : 0), longCramp ? `too close for the ${wname} — kick` : 'kick to break their stance'],
+        [{ kind: 'evade', dir: [mem.strafe * 0.4, -1] }, (cb.step ?? 0) + (R.cls === 'long' ? 0.6 + longCramp * 0.5 : R.cls === 'medium' ? 0.2 : -0.4), `too close for my ${wname} — step out`],
+      ];
+      if (me.shield.radius > 0) opts.push([{ kind: 'bash' }, (cb.bash ?? 0) + 0.55 + longCramp + (turtle ? 0.3 : 0), longCramp ? 'too close to swing — bash with the shield' : 'shield bash at close range']);
+      const [a, why] = rng.weighted(opts.map(([a, u, why]) => [[a, why], Math.max(0.01, u) ** 2]));
+      const chance = R.cls === 'long' && d < R.crowded ? 0.92 : R.cls === 'short' ? (P.closeChance + P.aggression * 0.3) * 0.4 : P.closeChance + P.aggression * 0.3;
+      if (rng.chance(chance)) { out.action = a; out.intent = a.kind; out.reason = why; return out; }
+      if (jammedNow) { out.move = [mem.strafe * 0.5, -1]; out.intent = 'back out'; out.reason = `no room to swing the ${wname}`; mem.lastGuard = out.guard; return out; }
+    }
+
+    // In range: up to the tip, and no closer than the weapon still works (short weapons work all the way in;
+    // a long weapon crowded inside its range only rarely tries a haft-blow).
+    const inRange = d < myReach + 0.05 && (R.cls === 'short' || d > mySweet - 0.45) && !jammedNow && (!crowdedNow || R.cls !== 'long' || rng.chance(0.15));
+    if (inRange && stam > 0.25 + P.caution * 0.15) {
+      const { line, score } = bestLine(obs);
+      // Turtle-breaker from mid range: kick the shield or close for a grab
+      if (turtle && d < 1.25 && rng.chance(0.35)) {
+        out.action = { kind: opp.shield.radius > 0 && me.shield.radius > 0 ? 'bash' : 'kick' };
+        out.intent = out.action.kind; out.reason = `opponent has stopped ${mem.oppBlocks} strikes — break the guard`;
+        return out;
+      }
+      // Feint when they bite on windups
+      if (rng.chance(Math.min(0.9, 1.3 * P.feintRate ** 1.5 * (0.3 + reactRate * 1.4))) && stam > 0.4) {
+        const bait = { style: line.style, height: line.height };
+        const real = oppositeLine(line);
+        out.action = { kind: 'feint', ...bait, at: +rng.range(0.45, 0.7).toFixed(2), then: real };
+        out.intent = 'feint';
+        out.reason = `they react to ${Math.round(reactRate * 100)}% of windups — show ${bait.style} ${bait.height}, hit ${real.style} ${real.height}`;
+        return out;
+      }
+      if (score > 0.25 + P.patience - P.aggression * 0.2 || rng.chance(Math.min(1, P.aggression * 0.5 * P.initiative))) {
+        out.action = { kind: 'attack', style: line.style, height: line.height };
+        out.intent = 'attack';
+        out.reason = `${line.style} ${line.height}: guard coverage ${(coverage(obs, line) * 100) | 0}%, my success ${(lineStats(line.key) * 100) | 0}%`;
+        return out;
+      }
+    }
+    // Out of range: bait a whiff at the edge of their reach
+    if (!inRange && d < oppReach + 0.25 && P.footwork > 0.5 && rng.chance(0.2)) {
+      out.move = [mem.strafe, -0.6];
+      out.intent = 'bait'; out.reason = 'dance at the edge of their reach';
+    } else out.intent = kite ? 'keep range' : 'close in';
+    mem.lastGuard = out.guard;
+    return out;
+  }
+
+  return {
+    name, personality: PERSONALITIES[personality] ? personality : 'duelist', kind: 'bot', identity,
+    chooseLoadout,
+    choosePotion,
+    reset() { resetMemory(); },
+    decide,
+    describeModel: () => ({ oppLines: mem.oppLines, myLines: mem.myLines, oppFeints: mem.oppFeints, oppReacted: mem.oppReacted, windupsWatched: mem.windupsWatched }),
+  };
+}

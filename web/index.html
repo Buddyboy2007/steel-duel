@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Steel Duel — the Coliseum</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="hud.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="stage"><canvas id="gl"></canvas></div>
+<div id="hud"></div>
+<div id="logpanel" class="hidden"><div class="lp-head">Event log <span class="lp-keys">L close</span></div><div id="lp-body"></div></div>
+<div id="toast"></div>
+<div id="hints">Space pause · N skip card · D colliders · L log · H hide HUD · Esc menu</div>
+<div id="autobadge" class="hidden">AUTO</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

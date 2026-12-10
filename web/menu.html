@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Steel Duel — Main Menu</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="menu.css">
+</head>
+<body>
+<div id="dust"></div>
+
+<!-- ============================================================ title -->
+<section id="scr-title" class="screen active">
+  <div class="title-block">
+    <div class="kicker">The Coliseum</div>
+    <h1>Steel Duel</h1>
+    <div class="tag">Two fighters · one painted ring · contact blows only</div>
+  </div>
+  <nav class="main-nav">
+    <button class="big" data-go="scr-exhibition"><b>Exhibition</b><span>Pick both fighters yourself: their AI, style and (optionally) their gear</span></button>
+    <button class="big" data-go="scr-auto"><b>Auto battles</b><span>Random AIs, random styles, gear of their own choosing; the next match starts by itself</span></button>
+    <button class="big" id="quick-test"><b>First test bout</b><span>Hatchet, round shield and helmet vs a two-handed halberd (fixed test preset)</span></button>
+    <button class="big" data-go="scr-obs"><b>OBS overlay</b><span>The read-only HUD feed, as a Browser Source</span></button>
+    <button class="big" onclick="location.href='/docs/index.html'"><b>Rankings site</b><span>ELO graphs, tier lists and the full ladder</span></button>
+  </nav>
+  <div class="foot">↑ ↓ to move · Enter to choose · Esc goes back · in a match, Esc returns here</div>
+</section>
+
+<!-- ============================================================ exhibition -->
+<section id="scr-exhibition" class="screen">
+  <header class="bar">
+    <button class="ghost" data-go="scr-title">‹ Back</button>
+    <h2>Exhibition</h2>
+    <div class="bar-note">Both corners draw on the same catalog, budget and observations.</div>
+  </header>
+  <div class="corners">
+    <div class="corner red" data-side="red"></div>
+    <div class="vs">VS</div>
+    <div class="corner blue" data-side="blue"></div>
+  </div>
+  <footer class="opts">
+    <label>Best of
+      <span class="seg" data-opt="bestOf"><button data-v="1">1</button><button data-v="3" class="on">3</button><button data-v="5">5</button></span></label>
+    <label>Practice bout
+      <span class="seg" data-opt="practice"><button data-v="0">None</button><button data-v="10" class="on">10 s</button><button data-v="20">20 s</button></span></label>
+    <label>Seed <span class="seed"><input id="seed" type="number" min="0" step="1"><button class="ghost small" id="seed-roll" title="New seed">⟳</button></span></label>
+    <label class="chk"><input type="checkbox" id="opt-fast"> Short cards</label>
+    <label class="chk"><input type="checkbox" id="opt-clean"> Clean (for OBS)</label>
+    <label class="chk" title="On by default: a shield block costs no stamina but wears the shield, and it can splinter. Untick to keep shields whole (shown on the title card)."><input type="checkbox" id="opt-shieldbreak" checked> Shields wear and break</label>
+    <button class="go" id="start">Enter the ring ›</button>
+  </footer>
+  <div id="err" class="err"></div>
+  <div id="mirror" class="hint"></div>
+</section>
+
+<!-- ============================================================ auto -->
+<section id="scr-auto" class="screen">
+  <header class="bar">
+    <button class="ghost" data-go="scr-title">‹ Back</button>
+    <h2>Auto battles</h2>
+    <div class="bar-note">Hands-off. Good for leaving OBS running.</div>
+  </header>
+  <div class="panel auto-panel">
+    <p>Every episode rolls two different AIs from the roster (ChatGPT, Gemini, Grok, Claude, Codex and more) with
+      random fighting styles; each shows its own colour, flag and stance. Each picks its own ancestry,
+      inspiration and gear from the shared catalog and budget: no presets. The show plays through on its own:
+      title, explainer, loadouts, practice, the scored duel with replays, then the winner card, and a few seconds
+      later the next episode begins. Series replays are saved to <code>replays/</code> as usual.</p>
+    <div class="opts col">
+      <label>Best of
+        <span class="seg" data-opt="a-bestOf"><button data-v="1">1</button><button data-v="3" class="on">3</button><button data-v="5">5</button></span></label>
+      <label>Practice bout
+        <span class="seg" data-opt="a-practice"><button data-v="0" class="on">None</button><button data-v="10">10 s</button></span></label>
+      <label>Winner card holds for
+        <span class="seg" data-opt="a-next"><button data-v="6">6 s</button><button data-v="12" class="on">12 s</button><button data-v="30">30 s</button></span></label>
+      <label class="chk"><input type="checkbox" id="a-fast"> Short cards</label>
+      <label class="chk"><input type="checkbox" id="a-clean"> Clean (for OBS)</label>
+    </div>
+    <button class="go" id="auto-start">Start auto battles ›</button>
+    <div class="hint">Press Esc during any episode to stop and come back here.</div>
+  </div>
+</section>
+
+<!-- ============================================================ obs -->
+<section id="scr-obs" class="screen">
+  <header class="bar">
+    <button class="ghost" data-go="scr-title">‹ Back</button>
+    <h2>OBS overlay</h2>
+    <div class="bar-note">Read-only. It never changes your scenes.</div>
+  </header>
+  <div class="panel">
+    <p>Add a <b>Browser Source</b> in OBS (1920 × 1080) with this URL. It shows the HUD of whatever match is running
+      in this app, and says <i>feed lost</i> if the match stops sending.</p>
+    <div class="copy"><code id="ov-url"></code><button class="ghost small" id="ov-copy">Copy</button></div>
+    <p>For a clean arena underneath it, start matches with <b>Clean (for OBS)</b> ticked and capture the game window.</p>
+    <p class="dim">Data: <code>GET /api/live</code> (latest document) and <code>/api/live/stream</code> (server-sent events).</p>
+  </div>
+</section>
+
+<script type="module" src="menu.js"></script>
+</body>
+</html>

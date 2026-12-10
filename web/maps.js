@@ -1,0 +1,102 @@
+// Arena maps: the same 7 m duelling circle, dressed for different places. View only: the sim, its rules and its
+// hash never see the map, so any fight can be watched on any map and a replay is the same fight on all of them.
+// Everything is drawn from these numbers in web/arena.js (canvas textures and plain geometry; no imported assets).
+// Gritty and earthy on purpose: lava is a dull ember glow, ice is grey-blue, nothing glows like neon.
+//
+//   floor:  base colour, grain hue/sat/light ranges, rake-stroke colours, boundary paint colour
+//   stone:  wall + stand tints [hue, sat, light]; cap / column colours
+//   sky:    gradient stops top → horizon → ground; fog colour + density
+//   light:  hemisphere sky/ground/intensity, sun colour/intensity/position, torch light strength
+//   peaks:  distant landforms { n, r:[min,max], h:[min,max], w, color, cap (snow), glow (crater) }
+//   tiers / colonnade / wood / ground: the stand (7 tiers + colonnade by default; outdoor maps drop it to a low stand
+//           on open ground so the landscape shows); wood = [hue, sat] makes the wall and stand a timber palisade
+//   motes:  floating particles { n, color, size, opacity, vy:[min,max], drift, top, fall }
+export const MAPS = {
+  coliseum: {
+    name: 'Dust Coliseum', blurb: 'The old sand bowl at dusk', ring: true,
+    floor: { base: '#a58f6a', hue: [34, 8], sat: [24, 14], light: [40, 35], rake: ['70,52,30', '230,208,160'], paint: '226,214,186' },
+    stone: { wall: [28, 10, 47], stand: [28, 10, 45], cap: '#8a8173', column: '#7d7567' },
+    sky: ['#1d1a2b', '#6b4a3e', '#d49a5a', '#6b4a3e', '#241c18'], bg: '#2a211c', fog: ['#3b2f26', 0.022],
+    light: { hemi: ['#8e8a9c', '#4a3a2a', 0.85], sun: ['#ffd7a0', 2.1, [-8, 11, 6]], torch: 1 },
+    peaks: null,
+    motes: [{ n: 260, color: '#e7c98f', size: 0.045, opacity: 0.45, vy: [0.01, 0.05], drift: 0.08, top: 4.5 }],
+    crowd: { hue: [0.06, 0.06], sat: [0.18, 0.25], light: [0.14, 0.12] },
+  },
+  volcanic: {
+    tiers: 3, colonnade: false, ground: '#2a2420',
+    name: 'Ashen Caldera', blurb: 'Black basalt sand under a smouldering cone',
+    floor: { base: '#3b3430', hue: [14, 16], sat: [8, 14], light: [14, 22], rake: ['20,14,12', '150,90,60'], paint: '196,150,112', cracks: '#a8461c' },
+    stone: { wall: [12, 8, 24], stand: [10, 6, 22], cap: '#3a3230', column: '#2e2826' },
+    sky: ['#120c0c', '#3a1e16', '#7a3418', '#2a1612', '#140e0c'], bg: '#1a1210', fog: ['#2c1a14', 0.026],
+    light: { hemi: ['#8a5a48', '#2a1410', 0.7], sun: ['#ff9a5a', 1.6, [7, 9, -5]], torch: 1.1 },
+    peaks: { n: 11, r: [42, 66], h: [10, 22], w: 0.75, color: '#2a2220', cap: null, glow: null,
+      hero: { a: 0.6, r: 58, h: 38, w: 30, color: '#241c1a', glow: '#b8461c' } },
+    motes: [{ n: 320, color: '#6e6660', size: 0.05, opacity: 0.55, vy: [-0.12, -0.04], drift: 0.12, top: 6, fall: true },
+            { n: 90, color: '#d46a2a', size: 0.035, opacity: 0.8, vy: [0.25, 0.6], drift: 0.15, top: 5 }],
+    crowd: { hue: [0.02, 0.05], sat: [0.12, 0.2], light: [0.1, 0.1] },
+  },
+  arctic: {
+    tiers: 3, colonnade: false, ground: '#d4d8dc',
+    name: 'Rimefast Hold', blurb: 'Packed snow in a frozen ring of grey stone',
+    floor: { base: '#c9ccd0', hue: [205, 20], sat: [6, 12], light: [70, 22], rake: ['120,130,140', '250,252,255'], paint: '120,90,70' },
+    stone: { wall: [210, 8, 46], stand: [210, 6, 58], cap: '#c8ced4', column: '#8c949c' },
+    sky: ['#3a4656', '#7d8b9a', '#b8c2cc', '#7d8590', '#3a4048'], bg: '#5a6470', fog: ['#9aa4ae', 0.03],
+    light: { hemi: ['#c8d4e0', '#5a6068', 1.0], sun: ['#e6ecf4', 1.7, [-6, 7, 9]], torch: 1.2 },
+    peaks: { n: 14, r: [40, 64], h: [12, 30], w: 0.6, color: '#7a8590', cap: '#e8ecf0', capFrac: 0.42 },
+    motes: [{ n: 520, color: '#f4f6f8', size: 0.05, opacity: 0.85, vy: [-0.9, -0.45], drift: 0.35, top: 7, fall: true }],
+    crowd: { hue: [0.55, 0.08], sat: [0.08, 0.15], light: [0.2, 0.16] },
+  },
+  plains: {
+    tiers: 2, colonnade: false, wood: [28, 30], ground: '#5f6a3a',
+    name: 'Grassmere Ring', blurb: 'A trampled earth ring on open grassland',
+    floor: { base: '#7a6a4c', hue: [38, 22], sat: [20, 18], light: [28, 26], rake: ['50,44,26', '170,160,110'], paint: '232,226,204', tufts: '#5d6b34' },
+    stone: { wall: [34, 18, 40], stand: [30, 20, 36], cap: '#6c5e48', column: '#6a5c46' },
+    sky: ['#4f6c8c', '#8ea6bc', '#d6d2b4', '#7a8058', '#3c4228'], bg: '#6b7a62', fog: ['#a2a68c', 0.016],
+    light: { hemi: ['#c4d0dc', '#5a5432', 1.05], sun: ['#fff0d2', 2.6, [-6, 14, 4]], torch: 0.45 },
+    peaks: { n: 18, r: [38, 70], h: [3, 7], w: 2.6, color: '#5d6a3c', cap: null, round: true },
+    motes: [{ n: 160, color: '#e8e0b0', size: 0.03, opacity: 0.5, vy: [-0.02, 0.03], drift: 0.25, top: 4 }],
+    crowd: { hue: [0.08, 0.2], sat: [0.18, 0.25], light: [0.18, 0.14] },
+  },
+  mountains: {
+    tiers: 3, colonnade: false, ground: '#5a5650',
+    name: 'High Pass', blurb: 'A granite shelf between the peaks',
+    floor: { base: '#6e6a64', hue: [30, 20], sat: [4, 8], light: [30, 30], rake: ['40,38,36', '190,186,180'], paint: '214,206,190', pebbles: true },
+    stone: { wall: [30, 4, 42], stand: [24, 4, 40], cap: '#7c7872', column: '#6a6660' },
+    sky: ['#26344a', '#5e7290', '#aab4bc', '#6a6c6e', '#2e3034'], bg: '#4a525c', fog: ['#7e8892', 0.014],
+    light: { hemi: ['#b8c4d4', '#4a4642', 0.95], sun: ['#fff4e0', 2.3, [8, 12, -3]], torch: 0.8 },
+    peaks: { n: 16, r: [34, 62], h: [22, 46], w: 0.5, color: '#4c4a48', cap: '#dfe4e8', capFrac: 0.28 },
+    motes: [{ n: 120, color: '#d8dce0', size: 0.04, opacity: 0.35, vy: [-0.03, 0.03], drift: 0.6, top: 5 }],
+    crowd: { hue: [0.05, 0.12], sat: [0.12, 0.18], light: [0.14, 0.12] },
+  },
+  desert: {
+    tiers: 4, colonnade: false, ground: '#b89a6c',
+    name: 'Sunken Quarry', blurb: 'Pale sand in a cut sandstone pit, noon heat',
+    floor: { base: '#c8ac7e', hue: [36, 8], sat: [34, 16], light: [56, 24], rake: ['120,90,50', '245,228,190'], paint: '120,70,40' },
+    stone: { wall: [30, 34, 52], stand: [28, 30, 48], cap: '#b89a70', column: '#a88c64' },
+    sky: ['#5a7a9a', '#b8b8a0', '#e8d2a4', '#b89468', '#6a5034'], bg: '#9a8668', fog: ['#c8b08a', 0.02],
+    light: { hemi: ['#e0dcd0', '#7a5e3a', 1.0], sun: ['#fff2d8', 3.0, [-3, 15, 2]], torch: 0.35 },
+    peaks: { n: 12, r: [40, 66], h: [5, 12], w: 1.6, color: '#a88458', cap: null, mesa: true },
+    motes: [{ n: 300, color: '#e6cc9a', size: 0.04, opacity: 0.5, vy: [0.0, 0.04], drift: 0.45, top: 4 }],
+    crowd: { hue: [0.07, 0.06], sat: [0.2, 0.25], light: [0.2, 0.16] },
+  },
+  marsh: {
+    tiers: 2, colonnade: false, wood: [40, 18], ground: '#3a3c28',
+    name: 'Fenward Mire', blurb: 'Trodden mud and reed smoke in a grey drizzle',
+    floor: { base: '#4a4232', hue: [40, 14], sat: [14, 14], light: [16, 18], rake: ['28,24,16', '120,112,84'], paint: '206,200,176', tufts: '#4a5228' },
+    stone: { wall: [60, 8, 30], stand: [50, 8, 32], cap: '#4c4a3e', column: '#46443a' },
+    sky: ['#2a302c', '#4e5850', '#7c8478', '#4a4e40', '#22261e'], bg: '#3a4038', fog: ['#5a6256', 0.034],
+    light: { hemi: ['#9aa69a', '#3a3a2a', 0.9], sun: ['#d8dcc8', 1.3, [-5, 10, 7]], torch: 1.1 },
+    peaks: { n: 20, r: [36, 60], h: [5, 11], w: 0.35, color: '#2c3228', cap: null },
+    motes: [{ n: 420, color: '#b8c0b8', size: 0.025, opacity: 0.55, vy: [-1.6, -1.0], drift: 0.08, top: 7, fall: true }],
+    crowd: { hue: [0.12, 0.12], sat: [0.1, 0.18], light: [0.12, 0.1] },
+  },
+};
+export const MAP_IDS = Object.keys(MAPS);
+
+// Which map an episode uses: ?map=<id> wins; 'random' (or nothing) picks one from the episode seed, so the same
+// seed always lands on the same map. Uses its own hash, never the sim's random stream.
+export function mapFor(param, seed) {
+  if (param && MAPS[param]) return param;
+  let h = (seed >>> 0) ^ 0x6d2b79f5; h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16;
+  return MAP_IDS[(h >>> 0) % MAP_IDS.length];
+}

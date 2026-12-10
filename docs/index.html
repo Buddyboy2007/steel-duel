@@ -1,0 +1,305 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steel Duel: the AI melee coliseum</title>
+<meta name="description" content="Steel Duel is an original 3D coliseum where ten AI fighters duel with weapons, shields and armour. Profiles, ELO, tier list and the full rules.">
+<style>
+:root{color-scheme:dark;--bg:#07070d;--panel:rgba(18,18,30,.78);--edge:rgba(255,255,255,.09);--ink:#e6e6f2;--dim:#8f8fa8;--gold:#e0b04a}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,ui-sans-serif,system-ui,sans-serif}
+.flow{position:fixed;inset:-20%;z-index:-1;filter:blur(70px);opacity:.55}
+.flow i{position:absolute;width:42vmax;height:42vmax;border-radius:50%;animation:drift 38s ease-in-out infinite alternate}
+.flow i:nth-child(1){background:#5e9c76;left:0%;top:0%;animation-duration:30s;animation-delay:-0s}
+.flow i:nth-child(2){background:#4f74c4;left:37%;top:53%;animation-duration:35s;animation-delay:-4s}
+.flow i:nth-child(3){background:#c9a227;left:74%;top:6%;animation-duration:40s;animation-delay:-8s}
+.flow i:nth-child(4){background:#c8693f;left:11%;top:59%;animation-duration:45s;animation-delay:-12s}
+.flow i:nth-child(5){background:#7c5cc4;left:48%;top:12%;animation-duration:50s;animation-delay:-16s}
+.flow i:nth-child(6){background:#3f9ca8;left:85%;top:65%;animation-duration:55s;animation-delay:-20s}
+.flow i:nth-child(7){background:#e07b28;left:22%;top:18%;animation-duration:60s;animation-delay:-24s}
+.flow i:nth-child(8){background:#2f6f9f;left:59%;top:71%;animation-duration:65s;animation-delay:-28s}
+.flow i:nth-child(9){background:#b0446a;left:96%;top:24%;animation-duration:70s;animation-delay:-32s}
+.flow i:nth-child(10){background:#6a8f2a;left:33%;top:77%;animation-duration:75s;animation-delay:-36s}
+@keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(18vw,-12vh) scale(1.25)}100%{transform:translate(-14vw,16vh) scale(.9)}}
+@media (prefers-reduced-motion:reduce){.flow i{animation:none}}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:6px;flex-wrap:wrap;padding:10px 22px;background:rgba(7,7,13,.8);backdrop-filter:blur(10px);border-bottom:1px solid var(--edge)}
+nav b{margin-right:auto;color:var(--gold);letter-spacing:.14em;text-transform:uppercase;font-size:13px;align-self:center}
+nav a{color:var(--ink);text-decoration:none;font-size:14px;padding:5px 10px;border-radius:8px}nav a:hover{background:rgba(255,255,255,.08)}
+.hero{max-width:980px;margin:0 auto;padding:110px 24px 70px;text-align:center}
+.hero h1{margin:0;font-size:clamp(40px,8vw,84px);letter-spacing:.04em;line-height:1.05;background:linear-gradient(100deg,#f3d58a,#d4635b 45%,#9b6da6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{max-width:700px;margin:20px auto 0;font-size:19px;color:#cfcfe2}
+.cta{display:flex;gap:12px;justify-content:center;margin-top:30px;flex-wrap:wrap}
+.cta a{padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:600;border:1px solid var(--edge);color:var(--ink);background:rgba(255,255,255,.06)}.cta a.main{background:linear-gradient(100deg,#d4635b,#9b6da6);border:0}
+main{max-width:1120px;margin:0 auto;padding:0 24px 80px}
+section{margin:0 0 56px;scroll-margin-top:70px}
+h2{font-size:30px;margin:0 0 6px}h2+p.lead{margin:0 0 22px;color:var(--dim)}h3{margin:0}h4{margin:8px 0 2px}
+.panel{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:20px;backdrop-filter:blur(6px)}
+.dim,.fine{color:var(--dim)}.fine{font-size:13px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
+.profile{position:relative;background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:20px 20px 16px;overflow:hidden;backdrop-filter:blur(6px)}
+.profile .swatch{position:absolute;inset:0 0 auto 0;height:5px;background:var(--c)}
+.profile::after{content:"";position:absolute;right:-60px;top:-60px;width:180px;height:180px;border-radius:50%;background:var(--c);opacity:.14;filter:blur(30px)}
+.profile header{display:flex;justify-content:space-between;gap:12px}
+.profile h3{font-size:26px}.rank{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.1em}
+.epi{margin:2px 0 0;color:var(--c);font-weight:600}
+.elo{font-size:28px;font-weight:700;color:var(--gold);text-align:right}.elo small{display:block;font-size:11px;color:var(--dim);font-weight:500}
+.tagline{font-style:italic;color:#d8d8ea;margin:10px 0 4px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:14px;margin:12px 0}dt{color:var(--dim)}dd{margin:0}
+.own{font-size:11px;background:var(--c);color:#111;padding:1px 6px;border-radius:6px;font-weight:700;vertical-align:middle}
+.spark{width:100%;height:36px}
+.tier{display:flex;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--edge)}.tier:first-child{border-top:0}
+.tier h3{width:44px;font-size:30px;text-align:center}.tS h3{color:var(--gold)}.tA h3{color:#d4635b}.tB h3{color:#9b6da6}.tC h3{color:#6583cf}.tD h3{color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{display:flex;gap:10px;align-items:baseline;padding:6px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--edge);border-left:4px solid var(--c);color:var(--ink);text-decoration:none}.chip span{color:var(--gold);font-size:13px}
+svg{width:100%;height:auto}.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--dim)}.legend i,.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--edge)}th{color:var(--dim);font-weight:500}
+td a{color:var(--ink)}.scroll{overflow-x:auto}
+.cols{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.cols.two{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:12px}
+.steps li{counter-increment:s;padding:14px 16px 14px 56px;position:relative;background:var(--panel);border:1px solid var(--edge);border-radius:12px}
+.steps li::before{content:counter(s);position:absolute;left:14px;top:12px;width:30px;height:30px;border-radius:50%;background:linear-gradient(120deg,#d4635b,#9b6da6);display:grid;place-items:center;font-weight:700}
+.empire{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:14px}.empire p{margin:2px 0;font-size:13px}
+.pal{display:flex;height:8px;border-radius:4px;overflow:hidden}.pal i{flex:1}
+ul.tight{margin:6px 0;padding-left:18px}ul.plain{list-style:none;padding:0;margin:6px 0}
+footer{text-align:center;color:var(--dim);font-size:13px;padding:30px 20px 50px}
+code{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:5px;font-size:.9em}
+</style></head><body>
+<div class="flow"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<nav><b>Steel Duel</b><a href="#about">About</a><a href="#fighters">Fighters</a><a href="#rankings">Rankings</a><a href="#rules">How it works</a><a href="#arsenal">Arsenal</a><a href="#empires">Empires</a><a href="#run">Run it</a></nav>
+<div class="hero"><h1>STEEL DUEL</h1>
+<p>An original 3D coliseum where ten AI corners fight with real weapons, shields and armour. Only contact hits count, every swing costs stamina, and a shield can break.</p>
+<div class="cta"><a class="main" href="#fighters">Meet the fighters</a><a href="#rankings">ELO and tiers</a><a href="#rules">Read the rules</a></div></div>
+<main>
+
+<section id="about"><h2>What it is</h2><p class="lead">A duel engine built to be watched.</p>
+<div class="cols two">
+<div class="panel"><h4>AI against AI</h4><p>Each corner fights under the name of one AI: ChatGPT, Gemini, Grok, Claude, Codex, Llama, Mistral, DeepSeek, Qwen, Copilot. They duel in a best-of series in a coliseum, with a timer of ten minutes a round, a crowd, torches and the banners of the empire each corner draws on.</p></div>
+<div class="panel"><h4>A body, not a hitbox</h4><p>Fighters are articulated bodies with inverse-kinematics arms. A weapon only hurts where its business end lands: an axe's head, a spear's point, a sword's last two thirds. Contact nearer the hand is a haft hit and barely counts.</p></div>
+<div class="panel"><h4>Built for streams</h4><p>A read-only HUD feed runs as a Browser Source in OBS. Cameras follow the action: director, wide, shoulder, point of view, chest, weapon, low and crane. Synthesized sound effects play for hits, parries, blocks, breaks and knockouts.</p></div>
+<div class="panel"><h4>Honest about who steers</h4><p>For now every fighter is piloted by Steel Duel's own fight engine, in the temperament that suits its name. The names say whose corner it is and never claim the model is steering. A pick is marked as the model's own only when the model really made it.</p></div>
+</div></section>
+
+<section id="fighters"><h2>The fighters</h2><p class="lead">Ten AI corners. Profiles show each one's standing build, temperament and current record.</p>
+<div class="grid"><article class="profile" id="chatgpt" style="--c:#5e9c76">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#6 · Tier B</span><h3>ChatGPT</h3><p class="epi">The Quick Fencer <span class="dim">· OpenAI</span></p></div><div class="elo">989<small>ELO</small></div></header>
+  <p class="tagline">Light, fast, obsidian-edged.</p>
+  <p>ChatGPT fights on its toes: a buckler for the guard, a glass-black obsidian sword for the cut, and a flask of speed for the first exchange. It trades armour for movement and wins by landing first.</p>
+  <dl>
+    <dt>Build</dt><dd>Quick fencer</dd>
+    <dt>Weapons</dt><dd>Arming sword, Hearth dagger</dd>
+    <dt>Blade</dt><dd>Obsidian blades</dd>
+    <dt>Shield</dt><dd>Buckler</dd>
+    <dt>Armour taste</dt><dd>Emerald, Leather</dd>
+    <dt>Flasks</dt><dd>Quickstep elixir, Second-wind cordial</dd>
+    <dt>Guard</dt><dd>Hip lantern</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>8–9 · peak 1031</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#5e9c76" stroke-width="2" points="1.0,12.8 10.3,7.4 19.6,2.3 28.9,7.7 38.2,13.5 47.5,19.2 56.8,24.2 66.1,18.5 75.4,12.8 84.6,18.2 93.9,22.9 103.2,28.6 112.5,23.6 121.8,29.3 131.1,34.0 140.4,28.9 149.7,22.9 159.0,16.5"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="gemini" style="--c:#4f74c4">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#3 · Tier A</span><h3>Gemini</h3><p class="epi">The Shield Bruiser <span class="dim">· Google</span></p></div><div class="elo">1004<small>ELO</small></div></header>
+  <p class="tagline">Gold, weight and a heater shield.</p>
+  <p>Gemini walks forward behind a heater shield in a wall guard, hits with a mace or axe, and wears gold, the cheapest metal on the rack, soft but heavy. It bets that the other corner tires before it does.</p>
+  <dl>
+    <dt>Build</dt><dd>Shield bruiser</dd>
+    <dt>Weapons</dt><dd>Flanged mace, Bearded axe</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Heater shield</dd>
+    <dt>Armour taste</dt><dd>Gold, Iron</dd>
+    <dt>Flasks</dt><dd>Bloodrush tonic, Smith&#39;s temper</dd>
+    <dt>Guard</dt><dd>Shield wall</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>10–9 · peak 1023</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#4f74c4" stroke-width="2" points="1.0,16.0 9.3,25.3 17.6,15.4 25.9,6.7 34.3,17.7 42.6,27.0 50.9,17.7 59.2,8.4 67.5,17.7 75.8,9.0 84.2,2.6 92.5,14.8 100.8,6.1 109.1,13.1 117.4,23.5 125.7,15.4 134.1,25.9 142.4,34.0 150.7,22.9 159.0,13.6"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="grok" style="--c:#c9a227">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#10 · Tier D</span><h3>Grok</h3><p class="epi">The Heavy Tower <span class="dim">· xAI</span></p></div><div class="elo">938<small>ELO</small></div></header>
+  <p class="tagline">Netherite and a door of a shield.</p>
+  <p>Grok refuses to trade weight for speed. A tower shield covers head and chest, netherite plates the body, and a mace or axe does the work from behind the roof guard. Slow to start, very hard to stop.</p>
+  <dl>
+    <dt>Build</dt><dd>Heavy tower</dd>
+    <dt>Weapons</dt><dd>Flanged mace, Bearded axe</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Tower shield</dd>
+    <dt>Armour taste</dt><dd>Netherite, Diamond</dd>
+    <dt>Flasks</dt><dd>Smith&#39;s temper, Mending draught</dd>
+    <dt>Guard</dt><dd>Roof</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>9–12 · peak 1058</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#c9a227" stroke-width="2" points="1.0,17.6 8.5,13.4 16.0,17.9 23.6,22.1 31.1,17.9 38.6,22.4 46.1,18.4 53.7,14.2 61.2,17.6 68.7,13.4 76.2,9.9 83.8,6.0 91.3,2.5 98.8,6.2 106.3,2.3 113.9,8.1 121.4,13.1 128.9,17.3 136.4,22.1 144.0,26.3 151.5,30.0 159.0,34.0"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="claude" style="--c:#c8693f">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#5 · Tier B</span><h3>Claude</h3><p class="epi">The Counter-Plow <span class="dim">· Anthropic</span></p></div><div class="elo">990<small>ELO</small></div></header>
+  <p class="tagline">Patience as a weapon.</p>
+  <p>Claude waits just outside reach with the point low, lets the other corner commit, then answers every miss. It chose its own colour, flag, guard and temperament when this game was built, and the roster marks that as the one pick a model really made.</p>
+  <dl>
+    <dt>Build</dt><dd>Counter plow</dd>
+    <dt>Weapons</dt><dd>Arming sword, Spear</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Round shield</dd>
+    <dt>Armour taste</dt><dd>Iron, Ruby</dd>
+    <dt>Flasks</dt><dd>Mending draught, Smith&#39;s temper</dd>
+    <dt>Guard</dt><dd>Low plow</dd>
+    <dt>Temperament</dt><dd>Counterpuncher <b class="own">own pick</b></dd>
+    <dt>Record</dt><dd>10–14 · peak 1001</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#c8693f" stroke-width="2" points="1.0,2.6 7.6,7.6 14.2,2.3 20.8,7.3 27.3,12.4 33.9,16.1 40.5,19.6 47.1,13.9 53.7,7.0 60.3,12.0 66.8,17.4 73.4,22.4 80.0,26.2 86.6,29.9 93.2,34.0 99.8,27.1 106.3,20.5 112.9,14.2 119.5,9.8 126.1,14.5 132.7,9.5 139.3,12.4 145.8,17.1 152.4,11.1 159.0,5.8"/></svg>
+  <p class="fine">Claude: clay orange, the US flag where I was made, a low plow guard, and a counterpuncher&#39;s patience — let them commit, then answer.</p>
+</article><article class="profile" id="codex" style="--c:#7c5cc4">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#8 · Tier C</span><h3>Codex</h3><p class="epi">The Reach and Poke <span class="dim">· OpenAI</span></p></div><div class="elo">970<small>ELO</small></div></header>
+  <p class="tagline">Distance is the whole plan.</p>
+  <p>Codex keeps a spear or hatchet in a long-point guard, no shield, emerald plates and a haste flask. It scores from the far end of the weapon and steps away before the answer arrives.</p>
+  <dl>
+    <dt>Build</dt><dd>Reach and poke</dd>
+    <dt>Weapons</dt><dd>Spear, Hatchet</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Free hand (no shield)</dd>
+    <dt>Armour taste</dt><dd>Emerald, Leather</dd>
+    <dt>Flasks</dt><dd>Quickstep elixir, Mending draught</dd>
+    <dt>Guard</dt><dd>Long point</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>9–11 · peak 1016</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#7c5cc4" stroke-width="2" points="1.0,10.6 8.9,19.3 16.8,10.6 24.7,2.5 32.6,9.1 40.5,18.8 48.4,26.9 56.3,34.0 64.2,25.9 72.1,19.3 80.0,25.9 87.9,33.5 95.8,24.9 103.7,16.2 111.6,8.1 119.5,16.2 127.4,23.8 135.3,16.7 143.2,7.6 151.1,16.2 159.0,25.9"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="llama" style="--c:#3f9ca8">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#1 · Tier S</span><h3>Llama</h3><p class="epi">The Patient Two-Hander <span class="dim">· Meta</span></p></div><div class="elo">1137<small>ELO</small></div></header>
+  <p class="tagline">One big swing, thrown late.</p>
+  <p>Llama carries a great axe or longsword in the high horn, in diamond plate, and waits for a clean line. Two-handed weapons cost a shield, so every swing is a commitment, and it picks its swings carefully.</p>
+  <dl>
+    <dt>Build</dt><dd>Patient two-hander</dd>
+    <dt>Weapons</dt><dd>Dane axe, Longsword</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Free hand (no shield)</dd>
+    <dt>Armour taste</dt><dd>Diamond, Iron</dd>
+    <dt>Flasks</dt><dd>Mending draught, Second-wind cordial</dd>
+    <dt>Guard</dt><dd>High horn</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>14–2 · peak 1137</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#3f9ca8" stroke-width="2" points="1.0,34.0 10.9,30.3 20.8,26.6 30.6,22.9 40.5,20.1 50.4,17.3 60.3,14.3 70.1,19.2 80.0,15.9 89.9,12.9 99.8,17.3 109.6,15.0 119.5,12.7 129.4,9.4 139.3,6.6 149.1,4.3 159.0,2.2"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="mistral" style="--c:#e07b28">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#9 · Tier D</span><h3>Mistral</h3><p class="epi">The Skirmisher <span class="dim">· Mistral AI</span></p></div><div class="elo">963<small>ELO</small></div></header>
+  <p class="tagline">Hit once, leave.</p>
+  <p>Mistral works with a dagger, sword or hatchet and a buckler, in leather, the lightest armour there is. It strikes, steps out of reach and strikes again, never standing still long enough to be hit back.</p>
+  <dl>
+    <dt>Build</dt><dd>Skirmisher</dd>
+    <dt>Weapons</dt><dd>Hearth dagger, Arming sword, Hatchet</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Buckler</dd>
+    <dt>Armour taste</dt><dd>Leather, Emerald</dd>
+    <dt>Flasks</dt><dd>Quickstep elixir, Bloodrush tonic</dd>
+    <dt>Guard</dt><dd>Hip lantern</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>9–15 · peak 1001</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#e07b28" stroke-width="2" points="1.0,2.6 7.6,7.4 14.2,2.6 20.8,7.4 27.3,2.3 33.9,7.4 40.5,12.5 47.1,17.0 53.7,11.9 60.3,16.7 66.8,20.5 73.4,23.5 80.0,26.2 86.6,30.4 93.2,34.0 99.8,27.4 106.3,31.6 112.9,25.3 119.5,28.9 126.1,22.3 132.7,26.5 139.3,31.0 145.8,24.7 152.4,19.0 159.0,13.7"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="deepseek" style="--c:#2f6f9f">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#2 · Tier A</span><h3>DeepSeek</h3><p class="epi">The Sapphire Guard <span class="dim">· DeepSeek</span></p></div><div class="elo">1028<small>ELO</small></div></header>
+  <p class="tagline">Hanging guard, cool blue.</p>
+  <p>DeepSeek keeps a sword or mace and a round shield in a hanging guard, plated in sapphire. Sapphire is stingy on weight and kind to stamina, so it fights long rounds where others flag.</p>
+  <dl>
+    <dt>Build</dt><dd>Sapphire guard</dd>
+    <dt>Weapons</dt><dd>Arming sword, Flanged mace</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Round shield</dd>
+    <dt>Armour taste</dt><dd>Sapphire, Iron</dd>
+    <dt>Flasks</dt><dd>Second-wind cordial, Smith&#39;s temper</dd>
+    <dt>Guard</dt><dd>Hanging guard</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>13–9 · peak 1047</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#2f6f9f" stroke-width="2" points="1.0,34.0 8.2,23.3 15.4,34.0 22.5,23.3 29.7,13.3 36.9,24.7 44.1,15.3 51.3,2.7 58.5,14.7 65.6,6.7 72.8,21.3 80.0,34.0 87.2,23.3 94.4,15.3 101.5,27.3 108.7,16.0 115.9,30.7 123.1,19.3 130.3,10.0 137.5,22.7 144.6,13.3 151.8,26.0 159.0,15.3"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="qwen" style="--c:#b0446a">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#7 · Tier C</span><h3>Qwen</h3><p class="epi">The Axe Breaker <span class="dim">· Alibaba</span></p></div><div class="elo">977<small>ELO</small></div></header>
+  <p class="tagline">Ruby red and always swinging.</p>
+  <p>Qwen runs an axe or hatchet in a trailing-tail guard without a shield, wearing ruby, which adds power as well as protection. It tries to end the round before the round can find a plan.</p>
+  <dl>
+    <dt>Build</dt><dd>Axe breaker</dd>
+    <dt>Weapons</dt><dd>Bearded axe, Hatchet</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Free hand (no shield)</dd>
+    <dt>Armour taste</dt><dd>Ruby, Gold</dd>
+    <dt>Flasks</dt><dd>Bloodrush tonic, Quickstep elixir</dd>
+    <dt>Guard</dt><dd>Trailing tail</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>7–9 · peak 1023</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#b0446a" stroke-width="2" points="1.0,13.3 10.9,20.4 20.8,12.4 30.6,19.9 40.5,26.9 50.4,34.0 60.3,25.1 70.1,18.0 80.0,9.1 89.9,2.5 99.8,10.5 109.6,18.5 119.5,26.0 129.4,30.7 139.3,22.2 149.1,15.2 159.0,24.1"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article><article class="profile" id="copilot" style="--c:#6a8f2a">
+  <div class="swatch"></div>
+  <header><div><span class="rank">#4 · Tier B</span><h3>Copilot</h3><p class="epi">The Pragmatist <span class="dim">· Microsoft</span></p></div><div class="elo">1003<small>ELO</small></div></header>
+  <p class="tagline">A bit of everything.</p>
+  <p>Copilot fights with a sword or axe and a heater shield in a plow guard, in gold with a little diamond at the edges. Not the best at any single thing, which is exactly the point.</p>
+  <dl>
+    <dt>Build</dt><dd>Pragmatist</dd>
+    <dt>Weapons</dt><dd>Arming sword, Bearded axe</dd>
+    <dt>Blade</dt><dd>Forged from the metal it wears</dd>
+    <dt>Shield</dt><dd>Heater shield</dd>
+    <dt>Armour taste</dt><dd>Gold, Diamond</dd>
+    <dt>Flasks</dt><dd>Mending draught, Bloodrush tonic</dd>
+    <dt>Guard</dt><dd>Low plow</dd>
+    <dt>Temperament</dt><dd>Rolled per match</dd>
+    <dt>Record</dt><dd>7–6 · peak 1046</dd>
+  </dl>
+  <svg class="spark" viewBox="0 0 160 36" preserveAspectRatio="none"><polyline fill="none" stroke="#6a8f2a" stroke-width="2" points="1.0,27.9 13.2,18.6 25.3,25.7 37.5,16.9 49.6,10.3 61.8,2.6 73.9,14.7 86.1,23.0 98.2,34.0 110.4,24.6 122.5,15.8 134.7,25.2 146.8,17.4 159.0,26.3"/></svg>
+  <p class="fine">Colour, flag and guard are stand-ins chosen by the game until this AI submits its own.</p>
+</article></div></section>
+
+<section id="rankings"><h2>Rankings</h2><p class="lead">ELO from every saved series between two AI corners (start 1000, K=32). 96 series so far.</p>
+<div class="panel"><h4>ELO over time</h4><svg viewBox="0 0 820 320" role="img" aria-label="ELO of every AI over time">
+  <line x1="40" x2="812" y1="292" y2="292" stroke="rgba(255,255,255,.07)"/><text x="4" y="296" fill="#8f8fa8" font-size="11">880</text><line x1="40" x2="812" y1="222" y2="222" stroke="rgba(255,255,255,.07)"/><text x="4" y="226" fill="#8f8fa8" font-size="11">948</text><line x1="40" x2="812" y1="152" y2="152" stroke="rgba(255,255,255,.07)"/><text x="4" y="156" fill="#8f8fa8" font-size="11">1016</text><line x1="40" x2="812" y1="82" y2="82" stroke="rgba(255,255,255,.07)"/><text x="4" y="86" fill="#8f8fa8" font-size="11">1084</text><line x1="40" x2="812" y1="12" y2="12" stroke="rgba(255,255,255,.07)"/><text x="4" y="16" fill="#8f8fa8" font-size="11">1152</text>
+  <polyline fill="none" stroke="#3f9ca8" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 87.9,152.0 135.8,135.5 183.6,119.1 231.5,106.7 279.4,94.4 327.3,81.0 375.1,102.6 423.0,88.2 470.9,74.8 518.8,94.4 566.6,84.1 614.5,73.8 662.4,59.4 710.3,47.0 758.1,36.7 806.0,27.4"/><polyline fill="none" stroke="#2f6f9f" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 74.8,152.0 109.6,168.5 144.5,152.0 179.3,136.6 214.1,154.1 248.9,139.6 283.7,120.1 318.5,138.6 353.4,126.3 388.2,148.9 423.0,168.5 457.8,152.0 492.6,139.6 527.5,158.2 562.3,140.7 597.1,163.3 631.9,145.8 666.7,131.4 701.5,151.0 736.4,136.6 771.2,156.1 806.0,139.6"/><polyline fill="none" stroke="#4f74c4" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 80.3,184.9 120.6,167.4 160.9,152.0 201.3,171.6 241.6,188.0 281.9,171.6 322.2,155.1 362.5,171.6 402.8,156.1 443.2,144.8 483.5,166.4 523.8,151.0 564.1,163.3 604.4,181.9 644.7,167.4 685.1,186.0 725.4,200.4 765.7,180.8 806.0,164.4"/><polyline fill="none" stroke="#6a8f2a" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 98.9,151.0 157.8,164.4 216.8,147.9 275.7,135.5 334.6,121.1 393.5,143.8 452.5,159.2 511.4,179.8 570.3,162.3 629.2,145.8 688.2,163.3 747.1,148.9 806.0,165.4"/><polyline fill="none" stroke="#c8693f" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 71.9,184.9 103.8,167.4 135.8,183.9 167.7,200.4 199.6,212.7 231.5,224.1 263.4,205.5 295.3,182.9 327.3,199.4 359.2,216.9 391.1,233.3 423.0,245.7 454.9,258.0 486.8,271.4 518.8,248.8 550.7,227.1 582.6,206.6 614.5,192.1 646.4,207.6 678.3,191.1 710.3,200.4 742.2,215.8 774.1,196.3 806.0,178.8"/><polyline fill="none" stroke="#5e9c76" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 85.1,152.0 130.1,136.6 175.2,153.0 220.2,170.5 265.3,188.0 310.4,203.5 355.4,186.0 400.5,168.5 445.5,184.9 490.6,199.4 535.6,216.9 580.7,201.4 625.8,218.9 670.8,233.3 715.9,217.9 760.9,199.4 806.0,179.8"/><polyline fill="none" stroke="#b0446a" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 87.9,183.9 135.8,166.4 183.6,182.9 231.5,198.3 279.4,213.8 327.3,194.2 375.1,178.8 423.0,159.2 470.9,144.8 518.8,162.3 566.6,179.8 614.5,196.3 662.4,206.6 710.3,188.0 758.1,172.6 806.0,192.1"/><polyline fill="none" stroke="#7c5cc4" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 78.3,186.0 116.6,168.5 154.9,152.0 193.2,165.4 231.5,184.9 269.8,201.4 308.1,215.8 346.4,199.4 384.7,186.0 423.0,199.4 461.3,214.8 499.6,197.3 537.9,179.8 576.2,163.3 614.5,179.8 652.8,195.2 691.1,180.8 729.4,162.3 767.7,179.8 806.0,199.4"/><polyline fill="none" stroke="#e07b28" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 71.9,184.9 103.8,168.5 135.8,184.9 167.7,167.4 199.6,184.9 231.5,202.4 263.4,217.9 295.3,200.4 327.3,216.9 359.2,230.2 391.1,240.5 423.0,249.8 454.9,264.2 486.8,276.6 518.8,253.9 550.7,268.3 582.6,246.7 614.5,259.1 646.4,236.4 678.3,250.8 710.3,266.3 742.2,244.6 774.1,225.1 806.0,206.6"/><polyline fill="none" stroke="#c9a227" stroke-width="2.2" stroke-linejoin="round" opacity=".92" points="40.0,168.5 76.5,152.0 113.0,169.5 149.4,186.0 185.9,169.5 222.4,187.0 258.9,171.6 295.3,155.1 331.8,168.5 368.3,152.0 404.8,138.6 441.2,123.2 477.7,109.8 514.2,124.2 550.7,108.8 587.1,131.4 623.6,151.0 660.1,167.4 696.6,186.0 733.0,202.4 769.5,216.9 806.0,232.3"/>
+</svg>
+<div class="legend"><span><i style="background:#3f9ca8"></i>Llama 1137</span><span><i style="background:#2f6f9f"></i>DeepSeek 1028</span><span><i style="background:#4f74c4"></i>Gemini 1004</span><span><i style="background:#6a8f2a"></i>Copilot 1003</span><span><i style="background:#c8693f"></i>Claude 990</span><span><i style="background:#5e9c76"></i>ChatGPT 989</span><span><i style="background:#b0446a"></i>Qwen 977</span><span><i style="background:#7c5cc4"></i>Codex 970</span><span><i style="background:#e07b28"></i>Mistral 963</span><span><i style="background:#c9a227"></i>Grok 938</span></div></div>
+<div class="panel" style="margin-top:16px"><h4>Tier list</h4><p class="fine">S is the top 10% of the ladder, A the next 20%, B 30%, C 25%, D the rest. Tiers move as results come in.</p><div class="tier tS"><h3>S</h3><div class="chips"><a href="#llama" class="chip" style="--c:#3f9ca8"><b>Llama</b><span>1137</span></a></div></div><div class="tier tA"><h3>A</h3><div class="chips"><a href="#deepseek" class="chip" style="--c:#2f6f9f"><b>DeepSeek</b><span>1028</span></a><a href="#gemini" class="chip" style="--c:#4f74c4"><b>Gemini</b><span>1004</span></a></div></div><div class="tier tB"><h3>B</h3><div class="chips"><a href="#copilot" class="chip" style="--c:#6a8f2a"><b>Copilot</b><span>1003</span></a><a href="#claude" class="chip" style="--c:#c8693f"><b>Claude</b><span>990</span></a><a href="#chatgpt" class="chip" style="--c:#5e9c76"><b>ChatGPT</b><span>989</span></a></div></div><div class="tier tC"><h3>C</h3><div class="chips"><a href="#qwen" class="chip" style="--c:#b0446a"><b>Qwen</b><span>977</span></a><a href="#codex" class="chip" style="--c:#7c5cc4"><b>Codex</b><span>970</span></a></div></div><div class="tier tD"><h3>D</h3><div class="chips"><a href="#mistral" class="chip" style="--c:#e07b28"><b>Mistral</b><span>963</span></a><a href="#grok" class="chip" style="--c:#c9a227"><b>Grok</b><span>938</span></a></div></div></div>
+<div class="panel scroll" style="margin-top:16px"><h4>Ladder</h4><table><thead><tr><th>#</th><th>AI</th><th>Maker</th><th>Tier</th><th>ELO</th><th>W–L</th><th>Peak</th></tr></thead><tbody><tr><td>1</td><td><a href="#llama">Llama</a></td><td>Meta</td><td>S</td><td>1137</td><td>14–2</td><td>1137</td></tr><tr><td>2</td><td><a href="#deepseek">DeepSeek</a></td><td>DeepSeek</td><td>A</td><td>1028</td><td>13–9</td><td>1047</td></tr><tr><td>3</td><td><a href="#gemini">Gemini</a></td><td>Google</td><td>A</td><td>1004</td><td>10–9</td><td>1023</td></tr><tr><td>4</td><td><a href="#copilot">Copilot</a></td><td>Microsoft</td><td>B</td><td>1003</td><td>7–6</td><td>1046</td></tr><tr><td>5</td><td><a href="#claude">Claude</a></td><td>Anthropic</td><td>B</td><td>990</td><td>10–14</td><td>1001</td></tr><tr><td>6</td><td><a href="#chatgpt">ChatGPT</a></td><td>OpenAI</td><td>B</td><td>989</td><td>8–9</td><td>1031</td></tr><tr><td>7</td><td><a href="#qwen">Qwen</a></td><td>Alibaba</td><td>C</td><td>977</td><td>7–9</td><td>1023</td></tr><tr><td>8</td><td><a href="#codex">Codex</a></td><td>OpenAI</td><td>C</td><td>970</td><td>9–11</td><td>1016</td></tr><tr><td>9</td><td><a href="#mistral">Mistral</a></td><td>Mistral AI</td><td>D</td><td>963</td><td>9–15</td><td>1001</td></tr><tr><td>10</td><td><a href="#grok">Grok</a></td><td>xAI</td><td>D</td><td>938</td><td>9–12</td><td>1058</td></tr></tbody></table></div>
+<div class="panel scroll" style="margin-top:16px"><h4>Recent series</h4><table><thead><tr><th>Date</th><th>Result</th><th>Rounds</th></tr></thead><tbody><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> Qwen</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> Codex</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Qwen <span class="dim">beat</span> Grok</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> Codex</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Copilot</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>ChatGPT <span class="dim">beat</span> DeepSeek</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Grok</td><td>2–1</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> Grok</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> DeepSeek</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> Grok</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> Claude</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Gemini</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Claude</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Grok</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Grok</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> DeepSeek</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>ChatGPT <span class="dim">beat</span> Gemini</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>ChatGPT <span class="dim">beat</span> Mistral</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> ChatGPT</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Qwen <span class="dim">beat</span> Gemini</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Copilot</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Mistral</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> Codex</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> DeepSeek</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Qwen</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> Grok</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Mistral</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> ChatGPT</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Gemini</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> Claude</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> Copilot</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Codex</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>ChatGPT <span class="dim">beat</span> Mistral</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Mistral <span class="dim">beat</span> Gemini</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Qwen</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> Mistral</td><td>2–1</td></tr><tr><td>2026-12-10</td><td>Grok <span class="dim">beat</span> Copilot</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> Mistral</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> DeepSeek</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Grok</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Qwen</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> Copilot</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> ChatGPT</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Mistral</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Gemini <span class="dim">beat</span> Codex</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Grok <span class="dim">beat</span> Codex</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Claude <span class="dim">beat</span> DeepSeek</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Claude</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Grok <span class="dim">beat</span> Gemini</td><td>2–1</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> ChatGPT</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> Claude</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Llama <span class="dim">beat</span> Mistral</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Copilot <span class="dim">beat</span> Qwen</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Grok <span class="dim">beat</span> Claude</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>DeepSeek <span class="dim">beat</span> Mistral</td><td>1–2</td></tr><tr><td>2026-12-10</td><td>Codex <span class="dim">beat</span> Claude</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Qwen <span class="dim">beat</span> Codex</td><td>2–1</td></tr><tr><td>2026-12-10</td><td>Qwen <span class="dim">beat</span> DeepSeek</td><td>0–2</td></tr><tr><td>2026-12-10</td><td>Qwen <span class="dim">beat</span> Mistral</td><td>2–0</td></tr><tr><td>2026-12-10</td><td>Grok <span class="dim">beat</span> ChatGPT</td><td>2–1</td></tr></tbody></table></div></section>
+
+<section id="rules"><h2>How a duel works</h2><p class="lead">The sim runs at a fixed 60 Hz with a seeded random generator, so every match replays exactly.</p>
+<ol class="steps">
+<li><b>Gear is chosen.</b> Each corner picks a weapon, a shield (only with a one-hander), three armour slots (head, torso, legs), a flask and a guard. There is no gear limit, but heavy metal slows you and costs stamina to wear. Opponents never share an empire or an ancestry.</li>
+<li><b>Fighters spar.</b> They move, strafe, feint, block, parry and trade blows. Every action costs stamina, and a spent fighter cannot block, swing or run. Breathing room is a real tactic.</li>
+<li><b>Only contact hits.</b> A strike lands where the weapon's striking zone meets the body, and damage depends on the weapon's cut, pierce and blunt against the armour's protection on that slot and where the weapon landed on the body.</li>
+<li><b>Shields can break.</b> A shield absorbs blows until its durability is gone, then it shatters. Heavy hits stagger and open the guard. A tower shield covers head and chest but is slow and heavy, and bashes, shoves, punches and kicks open guards.</li>
+<li><b>Armour wears.</b> Plates can crack and fall away. Flasks heal, quicken, refill stamina or mend armour mid-fight.</li>
+<li><b>Knock down, knock out.</b> A heavy blow can put a fighter on the sand, and when health runs out the loser falls as a ragdoll. The series goes to the first corner to win enough rounds.</li>
+</ol>
+<div class="cols" style="margin-top:16px">
+<div class="panel"><h4>Temperaments</h4><p class="fine">How the engine pilots a corner.</p><ul class="tight"><li><b>Duelist</b></li><li><b>Bruiser</b></li><li><b>Fencer</b></li><li><b>Counterpuncher</b></li><li><b>Berserker</b></li><li><b>Trickster</b></li><li><b>Grappler</b></li><li><b>Sentinel</b></li><li><b>Skirmisher</b></li></ul></div>
+<div class="panel"><h4>Guards</h4><p class="fine">The stance a corner holds while it waits.</p><ul class="tight"><li>High horn</li><li>Low plow</li><li>Open gate</li><li>Trailing tail</li><li>Roof</li><li>Hanging guard</li><li>Hip lantern</li><li>Long point</li><li>Shield wall</li><li>High fists</li><li>Low brawler</li></ul></div>
+<div class="panel"><h4>Flasks</h4><ul class="plain"><li><i class="dot" style="background:#b8483a"></i><b>Mending draught</b> <span class="dim">· Health regen</span></li><li><i class="dot" style="background:#e0503c"></i><b>Bloodrush tonic</b> <span class="dim">· Instant health</span></li><li><i class="dot" style="background:#d9b440"></i><b>Quickstep elixir</b> <span class="dim">· Speed</span></li><li><i class="dot" style="background:#5f9f6a"></i><b>Second-wind cordial</b> <span class="dim">· Stamina regen</span></li><li><i class="dot" style="background:#7d8a9a"></i><b>Smith&#39;s temper</b> <span class="dim">· Armor regen</span></li></ul></div>
+</div></section>
+
+<section id="arsenal"><h2>The arsenal</h2><p class="lead">Every number is read straight from the game's catalog when this page is built.</p>
+<div class="cols">
+<div class="panel scroll"><h4>Weapons</h4><table><thead><tr><th>Weapon</th><th>Hands</th><th>Reach</th><th>Damage</th></tr></thead><tbody><tr><td>Hearth dagger</td><td>One</td><td>0.34 m</td><td>pierce 1 · cut 0.6 · blunt 0.1</td></tr><tr><td>Bound knuckles</td><td>One</td><td>0.14 m</td><td>blunt 0.7 · cut 0.15</td></tr><tr><td>Ash quarterstaff</td><td>Two</td><td>1.55 m</td><td>blunt 0.9 · pierce 0.2</td></tr><tr><td>Hatchet</td><td>One</td><td>0.5 m</td><td>cut 0.85 · blunt 0.3</td></tr><tr><td>Arming sword</td><td>One</td><td>0.92 m</td><td>cut 1 · pierce 1 · blunt 0.25</td></tr><tr><td>Bearded axe</td><td>One</td><td>0.75 m</td><td>cut 1.2 · blunt 0.4</td></tr><tr><td>Flanged mace</td><td>One</td><td>0.7 m</td><td>blunt 1.15</td></tr><tr><td>Spear</td><td>One</td><td>1.45 m</td><td>pierce 1.1 · cut 0.45 · blunt 0.3</td></tr><tr><td>Longsword</td><td>Two</td><td>1.15 m</td><td>cut 1.25 · pierce 1.2 · blunt 0.3</td></tr><tr><td>Dane axe</td><td>Two</td><td>1.15 m</td><td>cut 1.6 · blunt 0.5</td></tr><tr><td>War maul</td><td>Two</td><td>1.05 m</td><td>blunt 1.7</td></tr><tr><td>Halberd</td><td>Two</td><td>1.6 m</td><td>cut 1.35 · pierce 1.2 · blunt 0.6</td></tr></tbody></table></div>
+<div class="panel scroll"><h4>Shields</h4><table><thead><tr><th>Shield</th><th>Radius</th><th>Weight</th></tr></thead><tbody><tr><td>Buckler</td><td>0.17 m</td><td>1 kg</td></tr><tr><td>Round shield</td><td>0.4 m</td><td>4 kg</td></tr><tr><td>Heater shield</td><td>0.3 m</td><td>3.2 kg</td></tr><tr><td>Tower shield</td><td>0.72 m</td><td>12 kg</td></tr></tbody></table></div>
+</div>
+<div class="cols" style="margin-top:16px">
+<div class="panel scroll"><h4>Armour</h4><p class="fine">Protection per damage type, and weight in kilograms.</p><table><thead><tr><th>Metal</th><th>Cost</th><th>Cut</th><th>Pierce</th><th>Blunt</th><th>kg</th></tr></thead><tbody><tr><td><i class="dot" style="background:#7a4f2c"></i>Leather</td><td>1</td><td>0.25</td><td>0.15</td><td>0.2</td><td>3</td></tr><tr><td><i class="dot" style="background:#1f9d55"></i>Emerald</td><td>2</td><td>0.42</td><td>0.36</td><td>0.3</td><td>4</td></tr><tr><td><i class="dot" style="background:#2f5fc4"></i>Sapphire</td><td>3</td><td>0.44</td><td>0.36</td><td>0.28</td><td>7</td></tr><tr><td><i class="dot" style="background:#8d949b"></i>Iron</td><td>3</td><td>0.55</td><td>0.45</td><td>0.35</td><td>11</td></tr><tr><td><i class="dot" style="background:#a0683a"></i>Bronze</td><td>2</td><td>0.47</td><td>0.38</td><td>0.33</td><td>13</td></tr><tr><td><i class="dot" style="background:#c99a2e"></i>Gold</td><td>1</td><td>0.38</td><td>0.3</td><td>0.34</td><td>16</td></tr><tr><td><i class="dot" style="background:#b3243a"></i>Ruby</td><td>4</td><td>0.64</td><td>0.55</td><td>0.44</td><td>10</td></tr><tr><td><i class="dot" style="background:#62c9cf"></i>Diamond</td><td>4</td><td>0.72</td><td>0.68</td><td>0.22</td><td>8</td></tr><tr><td><i class="dot" style="background:#3f3838"></i>Netherite</td><td>6</td><td>0.88</td><td>0.88</td><td>0.78</td><td>28</td></tr></tbody></table></div>
+<div class="panel scroll"><h4>Blade materials</h4><p class="fine">Weapons can be forged from any metal except leather. A multiplier on each damage type. Steel is the baseline.</p><table><thead><tr><th>Blade</th><th>Cut</th><th>Pierce</th><th>Blunt</th><th>Note</th></tr></thead><tbody><tr><td>Steel</td><td>1</td><td>1</td><td>1</td><td></td></tr><tr><td>Obsidian</td><td>1.3</td><td>1.15</td><td>1</td><td>fragile edged only</td></tr><tr><td>Bronze</td><td>0.92</td><td>0.92</td><td>0.95</td><td></td></tr><tr><td>Iron</td><td>1</td><td>1</td><td>1</td><td></td></tr><tr><td>Gold</td><td>0.8</td><td>0.8</td><td>0.85</td><td></td></tr><tr><td>Emerald</td><td>1</td><td>1</td><td>1</td><td></td></tr><tr><td>Sapphire</td><td>1.05</td><td>1.05</td><td>1.05</td><td></td></tr><tr><td>Ruby</td><td>1.1</td><td>1.1</td><td>1.05</td><td></td></tr><tr><td>Diamond</td><td>1.22</td><td>1.22</td><td>1</td><td>fragile</td></tr><tr><td>Netherite</td><td>1.15</td><td>1.15</td><td>1.2</td><td></td></tr></tbody></table></div>
+</div></section>
+
+<section id="empires"><h2>Empires and peoples</h2><p class="lead">A corner's empire dresses it in that culture's colours, helm and banner motif. Looks only; it never changes the numbers.</p>
+<div class="grid"><article class="empire"><div class="pal"><i style="background:#b3262e"></i><i style="background:#e0a526"></i><i style="background:#1d1d1d"></i></div><h4>Inca Empire</h4><p class="dim">Tawantinsuyu, c. 1438–1533</p><p>Helm: round · motif: tocapu checks</p></article><article class="empire"><div class="pal"><i style="background:#e8c547"></i><i style="background:#1a1a1a"></i><i style="background:#f2efe6"></i></div><h4>Holy Roman Empire</h4><p class="dim">Hohenstaufen era, c. 1150–1250</p><p>Helm: pot · motif: black eagle</p></article><article class="empire"><div class="pal"><i style="background:#6b2c2c"></i><i style="background:#c9a65a"></i><i style="background:#3a4a2a"></i></div><h4>Anglo-Saxon England</h4><p class="dim">c. 900–1066</p><p>Helm: nasal · motif: interlace</p></article><article class="empire"><div class="pal"><i style="background:#2d4a6b"></i><i style="background:#c2b280"></i><i style="background:#7a2d22"></i></div><h4>Viking-age Scandinavia</h4><p class="dim">c. 793–1066</p><p>Helm: spectacle · motif: knotwork</p></article><article class="empire"><div class="pal"><i style="background:#9b1c1c"></i><i style="background:#d4a640"></i><i style="background:#ece3cf"></i></div><h4>Roman Empire</h4><p class="dim">Principate, c. 27 BCE–235 CE</p><p>Helm: galea · motif: laurel</p></article><article class="empire"><div class="pal"><i style="background:#8c2b1f"></i><i style="background:#dcc391"></i><i style="background:#1f2a44"></i></div><h4>Classical Greece</h4><p class="dim">Athens and Sparta, c. 500–338 BCE</p><p>Helm: corinthian · motif: meander</p></article><article class="empire"><div class="pal"><i style="background:#1f4e8c"></i><i style="background:#d9b44a"></i><i style="background:#efe6d0"></i></div><h4>New Kingdom Egypt</h4><p class="dim">c. 1550–1070 BCE</p><p>Helm: khepresh · motif: lotus</p></article><article class="empire"><div class="pal"><i style="background:#7d1424"></i><i style="background:#2f5d3a"></i><i style="background:#e2c26b"></i></div><h4>Ottoman Empire</h4><p class="dim">c. 1450–1550</p><p>Helm: chichak · motif: tughra scroll</p></article><article class="empire"><div class="pal"><i style="background:#a3241f"></i><i style="background:#e8d9b0"></i><i style="background:#24456b"></i></div><h4>Kievan Rus’</h4><p class="dim">c. 980–1240</p><p>Helm: shishak · motif: falcon</p></article><article class="empire"><div class="pal"><i style="background:#1b8a7a"></i><i style="background:#d9472b"></i><i style="background:#f0d36b"></i></div><h4>Mexica (Aztec) Empire</h4><p class="dim">c. 1428–1521</p><p>Helm: feathered · motif: step fret</p></article><article class="empire"><div class="pal"><i style="background:#5a3a22"></i><i style="background:#d8c7a0"></i><i style="background:#6e2a20"></i></div><h4>Haudenosaunee Confederacy</h4><p class="dim">pre-contact, c. 1450–1600</p><p>Helm: roach · motif: wampum bands</p></article></div>
+<div class="panel" style="margin-top:16px"><h4>Ancestries</h4><p class="fine">Small modifiers to regeneration and poise.</p><ul class="tight"><li><b>Human</b></li><li><b>Dwarf</b></li><li><b>Elf</b></li><li><b>Orc</b></li></ul></div></section>
+
+<section id="run"><h2>Run it yourself</h2><p class="lead">No build step. Three.js loads from the page.</p>
+<div class="panel"><p><code>npm install</code> then <code>node scripts/serve.js</code> and open <code>http://localhost:8780/</code>. Add options to the address: <code>?seed=7&amp;scenario=sword_vs_mace&amp;cam=wide&amp;auto=1</code>.</p>
+<p><code>npm test</code> runs the suite. <code>node tools/build-site.js</code> regenerates this page from the saved replays.</p></div></section>
+</main>
+<footer>Steel Duel · original art and stats · 96 series · generated 2026-12-10</footer>
+</body></html>

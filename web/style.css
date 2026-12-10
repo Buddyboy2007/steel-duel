@@ -1,0 +1,24 @@
+/* Game page (web/index.html). The HUD itself is web/hud.css, shared with the OBS overlay.
+   1rem = 16px at 1920x1080; the arena canvas sits between the HUD's side columns. */
+html { font-size: min(0.8333vw, 1.4815vh); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #14100d; }
+#stage { position: fixed; left: var(--side); right: var(--side); top: var(--top); bottom: var(--bot); background: #1d1713; }
+body.full #stage, body.nohud #stage { inset: 0; }
+#gl { display: block; width: 100%; height: 100%; }
+#hud { position: fixed; inset: 0; }
+body.clean #hud, body.clean #hints, body.nohud #hud, body.nohud #hints { display: none; }
+.hidden { display: none !important; }
+#logpanel { position: fixed; left: calc(var(--side) + 1rem); top: calc(var(--top) + 1rem); width: 34rem; max-height: 55vh; display: flex; flex-direction: column;
+  background: rgba(14, 11, 9, .9); border: 1px solid #3d3226; border-radius: .3rem; color: #efe3c8; font: .78rem/1.35 ui-monospace, 'DejaVu Sans Mono', monospace; z-index: 5; }
+.lp-head { padding: .45rem .7rem; border-bottom: 1px solid #3d3226; color: #c7a35a; letter-spacing: .12em; text-transform: uppercase; display: flex; justify-content: space-between; }
+.lp-keys { color: #6f624f; }
+#lp-body { overflow-y: auto; padding: .4rem .7rem; white-space: pre-wrap; }
+.lp-row.t-red { color: #ef9d8f; } .lp-row.t-blue { color: #9fc6ee; } .lp-row.t-none { color: #a8987c; }
+#hints { position: fixed; left: 50%; bottom: calc(var(--bot) + .5rem); transform: translateX(-50%); font: .7rem ui-monospace, monospace; color: rgba(239, 227, 200, .45); letter-spacing: .06em; pointer-events: none; }
+#toast { position: fixed; left: 50%; top: calc(var(--top) + 1rem); transform: translateX(-50%); padding: .5rem 1rem; background: rgba(14, 11, 9, .9); border: 1px solid #c7a35a;
+  color: #efe3c8; font: .85rem ui-monospace, monospace; border-radius: .3rem; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 6; }
+#toast.show { opacity: 1; }
+#autobadge { position: fixed; right: calc(var(--side) + .8rem); top: calc(var(--top) + .8rem); padding: .3rem .6rem; font: 700 .72rem/1 ui-monospace, monospace;
+  letter-spacing: .2em; color: #c7a35a; border: 1px solid #c7a35a; border-radius: .2rem; background: rgba(14, 11, 9, .8); pointer-events: none; z-index: 4; }
+body.full #autobadge, body.nohud #autobadge { right: .8rem; top: .8rem; }
+body.clean #autobadge { display: none; }

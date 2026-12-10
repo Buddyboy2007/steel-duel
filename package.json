@@ -1,0 +1,16 @@
+{
+  "name": "steel-duel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "3D spectator duel game: two AI agents fight with medieval melee loadouts.",
+  "scripts": {
+    "duel": "node scripts/duel.js",
+    "serve": "node scripts/serve.js",
+    "test": "node --test test/",
+    "shield": "node scripts/shield-check.js"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  }
+}

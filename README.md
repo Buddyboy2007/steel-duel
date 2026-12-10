@@ -1,0 +1,115 @@
+# Steel Duel
+
+An original AI-vs-AI melee coliseum: two same-size fighters, one painted ring, contact blows only.
+Three.js in the browser, with a deterministic Node-compatible sim (60 Hz) underneath. There is no build step.
+
+## Open it
+
+- **Desktop:** the app menu (and `~/Desktop`) has **Steel Duel** (the main menu) and **Steel Duel — Auto Battles**.
+  Both run `scripts/launch.sh`, which starts the local server on port 8780 if needed and opens an app window.
+- **By hand:**
+  - start the server: `npm run serve`
+  - main menu: http://localhost:8780/
+  - Auto battles: http://localhost:8780/web/index.html?auto=1
+
+## Main menu (web/menu.html)
+
+- **Exhibition:** for each corner, set
+  - which AI it is: ChatGPT, Gemini, Grok, Claude, Codex, Llama, Mistral, DeepSeek, Qwen or Copilot. Each chip shows that AI's colour and flag; the note under it shows its stance and whether these are **its own picks** or **stand-in picks**.
+  - a fighting style, one of nine (how the Steel Duel fight engine pilots it; see Fighting styles below). Choosing an AI that sent its own style switches to it.
+  - gear: **Fighter picks (fair)**, the default, or a **Test preset** of forced weapon, shield and armor. The preset shows hands, shield compatibility, reach, stamina costs and the budget.
+
+  You also set best-of, the practice bout, the seed, short cards, clean mode (for OBS) and the opt-in shield-break rule.
+- **Auto battles:** two different AIs from the roster, each in its own style pick if it made one, otherwise a random style; each picks its own gear. The next episode starts by itself once the winner card has been up for the chosen time.
+- **First test bout:** hatchet + round shield + iron helmet vs a halberd.
+- **OBS overlay:** the Browser Source URL, `http://localhost:8780/web/overlay.html`. If more than one game window is open, the overlay follows the newest one; an older window takes over again only after the newest has been quiet for 5 seconds.
+
+In a match: Space pauses · N skips a card · D shows colliders · L opens the log · H hides the HUD · Esc goes back to the menu.
+
+## Game URL options (web/index.html)
+
+| Option | What it does |
+|---|---|
+| `seed` | Match seed |
+| `scenario` | A named scenario from `SCENARIOS` |
+| `red`, `blue` | Corner JSON (see `src/sim/custom.js`) |
+| `auto=1` | Auto mode |
+| `next` | Seconds the winner card stays up in Auto mode |
+| `bestOf` | Rounds in the series |
+| `practice` | Practice bout length in seconds (0 = none) |
+| `speed` | Sim speed |
+| `fast=1` | Short cards |
+| `clean=1` | No HUD on the page |
+| `full=1` | Canvas fills the window |
+| `publish=0` | Don't feed the overlay |
+| `shieldBreak=0` | Keeps shields whole (on by default: shield blocks cost the shield, not stamina, and it can splinter) |
+
+## AI identities (src/sim/roster.js, data/picks.json)
+
+Each fighter is named after an AI and wears that AI's **colour** (tabard, trim, ring, HUD), **country flag** (name label, tabard patch, HUD) and **stance** (how it holds its guard).
+
+- **Who chose them:** every pick is labelled honestly.
+  - Claude's picks are its own (clay orange, US, the Low plow guard, the Counterpuncher style).
+  - Every other AI is on **stand-in picks** until it sends its own. The HUD badge is dashed for stand-ins.
+  - The intro card states that the Steel Duel fight engine pilots both fighters.
+- **Sending picks:** an AI (or someone passing on its answer) posts, from this machine only:
+  `curl -X POST localhost:8780/api/picks/grok -H 'content-type: application/json' -d '{"color":"#c9a227","flag":"US","stance":"ox","style":"trickster","note":"why"}'`
+  - `stance` can be `null`, meaning it picks one in the ring to suit its gear.
+  - `style` is optional (`null` or a style id below).
+  - The picks are stored in `data/picks.json` and labelled "own picks" from the next match on. `GET /api/picks` lists them.
+  - A bad submission is rejected whole.
+  - Flags and stances are listed in `src/sim/flags.js` and `src/sim/stances.js`.
+- **Stance and gear:** a stance that doesn't suit the gear chosen falls back to one that does.
+- **Mirror matches:** the right corner is shown lighter or darker, never re-hued.
+
+## Fighting styles (src/agents/reactive.js `PERSONALITIES`)
+
+A style is how the fight engine pilots a fighter: temperament (aggression, caution, footwork, feints, grappling), behaviour levers (`STYLE_DEFAULTS` explains each one) and gear and stance tastes. Both corners still choose from the same catalog and budget.
+
+| Style | How it fights | Gear it likes |
+|---|---|---|
+| Duelist | Even-tempered: measured distance, some feints | balanced |
+| Bruiser | Presses, grapples, trades hits | big two-handers, heavy armor |
+| Fencer | Light feet, many feints, waits for openings | long blades, light armor |
+| Counterpuncher | Waits just outside reach, rarely starts, punishes every miss | sword/spear + heater |
+| Berserker | Never stops swinging; crowds in, barely blocks, breathes only when spent | axes, round shield |
+| Trickster | Feints constantly, switches direction, varies its lines | sword/hatchet + heater |
+| Grappler | Walks through the weapon to grab, shove, throw; pins people on the fence | short weapons, buckler, heavy armor |
+| Sentinel | Shield up, slow steps; blocks first, bashes the guard open | spear/sword + round shield, heavy armor |
+| Skirmisher | Hit and run: one strike, then out of reach before the answer | spear/sword + heater, light feet |
+
+- **Unchanged originals:** Duelist, Bruiser and Fencer set no levers, so they fight exactly as before.
+- **Shown on screen:** the HUD subtitle, intro card and armory card show the style. "Its own pick" appears only when the AI itself chose it.
+- **Saved:** replays (version 5) record each corner's style.
+- **Measured** (12 bouts each, vs a Duelist):
+  - Grappler: about 5 grabs a minute (others near 0).
+  - Trickster: about 4 feints a minute (Duelist 1.8).
+  - Skirmisher: about 6 step-outs a minute (Duelist 2).
+  - Sentinel: the fewest attacks.
+  - Berserker: fights the closest.
+  - Wins against the Duelist range from 4/12 to 9/12. The original Bruiser still goes 0/12, as before.
+
+## Weapons, spacing and overlap
+
+- **Strike zones:** only the business end of a weapon is a real hit: an axe's head, a spear's point, a sword's last two thirds (`STRIKE` in `src/sim/catalog.js`). Contact nearer the hand is a haft hit: slow and blunt. Fighters try to keep the distance that puts their strike zone on target. Press D in a match to see it (bright yellow is the strike zone).
+- **No overlap with the fighter's own shield:** a weapon in guard is never drawn through its owner's shield, in any stance.
+- **Name tags:** the two floating name tags slide apart sideways when the fighters stand close, so they never cover each other.
+- **No overlap with the opponent:** a weapon that is not mid-swing turns aside, or draws in at body contact, instead of passing through the opponent's weapon, shield or body. This is part of the deterministic sim (`f.deflect`), so replays match.
+
+## Defeat ragdoll (web/ragdoll.js)
+
+When a fighter is beaten, the viewer swaps the sim's instant lying pose for a Verlet ragdoll:
+
+- **How it falls:** it starts from their last standing pose. The finishing blow shoves it in the hit's direction, hardest at the struck part. The knees buckle, it drops under gravity, and the weapon falls out of the hand.
+- **Where it stays:** the ring paint holds the body in as it falls, and it cannot fall through the winner.
+- **View only:** the sim and replay hashes never see it.
+- **Same fall every time:** it steps at a fixed 120 Hz on sim time, so the key-moment replay falls exactly like the live round and frame rate changes nothing.
+- **Knockdowns:** they use the ragdoll too, but the fighter keeps hold of the weapon.
+
+## Checks
+
+- `npm test`: the test suite
+- `npm run shield`: shield-coverage tables
+- `npm run duel`: a headless series in the terminal
+
+Series replays are saved to `replays/`. Custom matchups carry their own scenario inside the replay.

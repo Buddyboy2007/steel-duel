@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Steel Duel — HUD overlay</title>
+<!--
+  Standalone OBS Browser Source. Add a Browser source with
+    URL     http://localhost:8780/web/overlay.html
+    Size    1920 x 1080
+  Its background is transparent; the arena area in the middle is left clear for a capture of the game
+  (open the game with ?clean=1 so it does not draw its own HUD underneath).
+  Options:  ?panels=0   bars and cards only      ?cards=0   no full-screen cards
+            ?feed=http://127.0.0.1:8780          read the feed from another local server
+  It only reads /api/live/stream (falls back to polling /api/live). If no new document arrives for 1.5 s
+  it shows FEED LOST and greys out the numbers instead of quietly showing stale values.
+-->
+<link rel="stylesheet" href="hud.css">
+<style>
+  html { font-size: min(0.8333vw, 1.4815vh); }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #hud { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<script type="module">
+import { Hud } from './hud.js';
+const q = new URLSearchParams(location.search);
+const base = (q.get('feed') || '').replace(/\/$/, '');
+const hud = new Hud(document.getElementById('hud'), { live: true, panels: q.get('panels') !== '0', cards: q.get('cards') !== '0', watchdogMs: +(q.get('watchdog') || 1500) });
+window.__hud = hud;
+
+let polling = null;
+function poll() {
+  if (polling) return;
+  polling = setInterval(async () => {
+    try { const r = await fetch(`${base}/api/live`, { cache: 'no-store' }); if (r.status === 200) hud.update(await r.json()); } catch {}
+  }, 250);
+}
+function connect() {
+  let es;
+  try { es = new EventSource(`${base}/api/live/stream`); } catch { return poll(); }
+  es.addEventListener('feed', (e) => { try { hud.update(JSON.parse(e.data)); } catch {} });
+  es.onerror = () => { /* EventSource reconnects by itself; polling covers the gap */ poll(); };
+  es.onopen = () => { if (polling) { clearInterval(polling); polling = null; } };
+}
+connect();
+(function frame(t) { hud.tick(t); requestAnimationFrame(frame); })(performance.now());
+</script>
+</body>
+</html>

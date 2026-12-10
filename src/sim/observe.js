@@ -1,0 +1,63 @@
+// What an agent is allowed to know each tick. Its own state is exact and current;
+// the opponent is seen PERCEPTION_DELAY_TICKS late and feints look like real attacks.
+import { len, sub, toLocal, wrapAngle, yawTo, round } from './math.js';
+import { WEAPONS, SHIELDS, sweetReach, weaponRange } from './catalog.js';
+import { ARENA, DT, PERCEPTION_DELAY_TICKS, publicSnapshot } from './world.js';
+
+// Rough reach from body centre to where the weapon can still connect with a torso.
+export function reachOf(loadout) {
+  const w = WEAPONS[loadout.weapon];
+  return round(0.12 + w.reachArm + w.length + 0.12, 100);
+}
+
+function eventVisibleTo(e, meId) {
+  if (e.type === 'action' && e.who !== meId) {
+    const { feint, ...rest } = e;
+    return { ...rest, kind: e.kind === 'feint' ? 'attack' : e.kind, text: e.text.replace(' (feint)', '') };
+  }
+  return e;
+}
+
+export function buildObservation(world, i) {
+  const me = world.fighters[i], opp = world.fighters[1 - i];
+  const o = world.perceived(1 - i);
+  const delayT = PERCEPTION_DELAY_TICKS * DT;
+  const d = len(sub(o.pos, me.pos));
+  const oppLocal = toLocal(me.pos, me.yaw, o.pos);
+  const wall = (p) => round(ARENA.radius - ARENA.wallMargin - Math.hypot(p[0], p[2]), 100);
+  const since = world.tick - PERCEPTION_DELAY_TICKS - 60;
+  const events = world.events.filter((e) => e.tick >= since && e.tick <= world.tick - (e.who === me.id ? 0 : PERCEPTION_DELAY_TICKS)).map((e) => eventVisibleTo(e, me.id));
+  return {
+    t: round(world.t, 1000), tick: world.tick, dt: DT, perceptionDelay: round(delayT, 1000),
+    me: {
+      id: me.id, ...publicSnapshot(me, world.t),
+      action: me.state === 'action' ? { kind: me.action.kind, phase: me.action.phase, progress: round(me.action.t / me.action.dur, 100), style: me.action.style ?? null, height: me.action.height ?? null } : null,
+      guardTarget: { ...me.guardTarget }, stamina: round(me.stamina, 10), staminaMax: me.profile.staminaMax, vitality: round(me.vitality, 10),
+      counterOpen: me.counterUntil >= world.t ? round(me.counterUntil - world.t, 100) : 0,
+      rollOpen: (me.rollOpenUntil ?? -1) >= world.t ? round(me.rollOpenUntil - world.t, 100) : 0,
+      heaveIn: round(Math.max(0, (me.heaveReadyAt ?? 0) - world.t), 10),   // seconds until a long weapon's power shove is ready
+      clinch: me.clinch ? { role: me.clinch.role, t: round(me.clinch.t, 100), choice: me.clinch.choice } : null,
+      loadout: me.loadout, profile: me.profile, reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
+      shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
+      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, range: weaponRange(me.loadout.weapon),
+      // my flask for this round: which one, whether it is drunk, and how long it still works
+      potion: me.potion ? { id: me.potion.id, drunk: me.potion.drunk, live: me.potion.drunk && world.t < me.potion.until, left: me.potion.drunk ? round(Math.max(0, me.potion.until - world.t), 10) : 0 } : null,
+    },
+    opp: {
+      id: opp.id, ...o, loadout: opp.loadout, reach: reachOf(opp.loadout), sweet: sweetReach(opp.loadout.weapon),
+      weapon: WEAPONS[opp.loadout.weapon], shield: SHIELDS[opp.shieldBroken ? 'none' : opp.loadout.shield], shieldBroken: !!opp.shieldBroken,
+      shieldCondition: round(opp.shieldBroken ? 0 : opp.shieldCondition, 10),   // splinters are plain to see
+      range: weaponRange(opp.loadout.weapon),
+      // you only learn which flask they carry when you see them drink it
+      potion: opp.potion ? (opp.potion.drunk ? { id: opp.potion.id, drunk: true } : { drunk: false }) : null,
+    },
+    rel: {
+      distance: round(d, 1000),
+      bearing: round(Math.atan2(oppLocal[0], oppLocal[2]), 1000), // + means opponent is to my right
+      oppFacingMe: round(Math.abs(wrapAngle(yawTo(o.pos, me.pos) - o.yaw)), 1000), // 0 = squarely facing me
+      yawToOpp: round(yawTo(me.pos, o.pos), 1000),
+    },
+    arena: { radius: ARENA.radius, myWall: wall(me.pos), oppWall: wall(o.pos), center: [0, 0, 0] },
+    events,
+  };
+}
