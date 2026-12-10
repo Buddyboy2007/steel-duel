@@ -10,7 +10,7 @@
 //              &title=… &clean=1 (no HUD on this page, for OBS with overlay.html on top) &full=1 (canvas edge to edge)
 //              &publish=0 (do not feed the overlay) &fast=1 (short cards, for testing)
 //              &map=coliseum|volcanic|arctic|plains|mountains|desert|marsh|random (default: picked from the seed)
-// Keys: Space pause · N skip a card · D colliders · L event log · H hide HUD
+// Keys: Space pause · N skip a card · D colliders · L event log · H hide HUD · M mute
 import * as THREE from 'three';
 import rules from '../src/rules/index.js';
 import { Series } from '../src/sim/series.js';
@@ -28,7 +28,7 @@ import { mapFor } from './maps.js';
 import { FighterView, lerpPose } from './fighter.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
-import { sfx } from './sound.js';
+import { sfx, isMuted } from './sound.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
@@ -775,6 +775,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'd') { colGrp.visible = !colGrp.visible; toast(colGrp.visible ? 'Colliders on' : 'Colliders off'); }
   else if (k === 'l') logPanel.classList.toggle('hidden');
   else if (k === 'h') document.body.classList.toggle('nohud');
+  else if (k === 'm') toast(isMuted() ? 'Sound off' : 'Sound on');   // sound.js toggles it; this only says so
   else if (k === 'c') { dirc.mode = CAM_MODES[(CAM_MODES.indexOf(dirc.mode) + 1) % CAM_MODES.length]; toast(dirc.mode === 'director' ? 'Camera: director' : `Camera: ${SHOTS[dirc.mode].label ?? 'wide'} (locked)`); }
   else if (k === 'escape') location.href = '/web/menu.html';
   else if (k === 'n') { if (['intro', 'explain', 'gear', 'versus', 'countdown', 'roundend'].includes(S.phase)) S.t = 1e6; }

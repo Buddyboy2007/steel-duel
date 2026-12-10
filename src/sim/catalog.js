@@ -104,9 +104,6 @@ export const SHIELDS = {
 // Fantasy ancestry. Same body size, colliders and base stats for everyone: the look is
 // cosmetic, and any small tradeoff (regen, stagger resistance) is decided by the rules
 // in src/rules, which publish it in describe(). Skill comes from the agent, not the pick.
-// Blade material: a weapon's edge. Obsidian is razor sharp (more cut and pierce, bites armour harder)
-// but fragile: any blow it meets, parried or blocked, chips the edge and staggers the wielder.
-// It applies to weapons only, never to shields or armour.
 // A weapon's blade material. Steel is the plain default; every armour metal except leather can be used
 // on any weapon, and each one scales the weapon's own damage: cut, pierce and blunt multipliers, plus a
 // bite (armour-beating) bonus. Obsidian is the exception: sharp and fragile, edged weapons only.

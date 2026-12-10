@@ -24,7 +24,7 @@ Three.js in the browser, with a deterministic Node-compatible sim (60 Hz) undern
 - **First test bout:** hatchet + round shield + iron helmet vs a halberd.
 - **OBS overlay:** the Browser Source URL, `http://localhost:8780/web/overlay.html`. If more than one game window is open, the overlay follows the newest one; an older window takes over again only after the newest has been quiet for 5 seconds.
 
-In a match: Space pauses · N skips a card · D shows colliders · L opens the log · H hides the HUD · Esc goes back to the menu.
+In a match: Space pauses · N skips a card · D shows colliders · L opens the log · H hides the HUD · M mutes · Esc goes back to the menu.
 
 ## Game URL options (web/index.html)
 
@@ -88,6 +88,25 @@ A style is how the fight engine pilots a fighter: temperament (aggression, cauti
   - Sentinel: the fewest attacks.
   - Berserker: fights the closest.
   - Wins against the Duelist range from 4/12 to 9/12. The original Bruiser still goes 0/12, as before.
+
+## Gear and materials (src/sim/catalog.js, src/rules/baseline.js)
+
+- **Weapons:** one-handed unarmed, knuckles, dagger, hatchet, sword, axe, mace and spear; two-handed staff, longsword, greataxe, maul and halberd.
+- **Shields:** buckler, round, heater and tower. The tower shield covers knee to crown and is always up, so it never needs raising, but it is heavy and slow. Shield break is on by default: blocks wear the shield instead of stamina, and it can splinter.
+- **Armour materials** (head, torso, legs): leather, emerald, sapphire, iron, bronze, gold, ruby, diamond and netherite. Each trades protection, weight, stamina and durability. Durability is how slowly a piece wears; leather is the lowest, diamond second highest and netherite the highest.
+- **Blade materials:** a weapon is forged from the metal its fighter wears most (steel if none, since leather makes no blade). Each metal scales cut, pierce and blunt damage and armour bite. Obsidian is razor sharp but fragile and only goes on edged weapons; diamond is fragile too. The weapon's metal parts are drawn in that material.
+- **Arenas:** the painted ring is only on Dust Coliseum.
+
+## Sound (web/sound.js)
+
+All sounds are synthesized in the browser with WebAudio, so there are no audio files: hits, clangs on metal, shield blocks, swing whooshes, knockdowns, shield breaks and the KO. Browsers only start audio after the first click or key press. M mutes.
+
+## Website (docs/, tools/build-site.js)
+
+The public site is at https://buddyboy2007.github.io/steel-duel/ (GitHub Pages, served from `docs/`). It shows only the ten AI fighters: profiles, ELO rankings, tiers, recent results, the rules and the full arsenal. Practice bots are left out.
+
+- Rebuild it from the local replays with `node tools/build-site.js`, then commit and push `docs/`.
+- Locally, the menu's **Rankings site** button (or http://localhost:8780/docs/index.html) opens the same page.
 
 ## Weapons, spacing and overlap
 

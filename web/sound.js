@@ -17,6 +17,7 @@ const unlock = () => { ensure(); if (ctx?.state === 'suspended') ctx.resume(); }
 addEventListener('pointerdown', unlock, { once: false });
 addEventListener('keydown', (e) => { unlock(); if (e.key === 'm' || e.key === 'M') toggleMute(); });
 
+export const isMuted = () => muted;
 export function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.55; return muted; }
 
 // noise burst through a band-pass filter: the body of a strike, a clang, a scrape

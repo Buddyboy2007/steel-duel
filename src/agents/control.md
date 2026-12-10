@@ -9,7 +9,7 @@ waits for anyone: agents choose a loadout once, then update their *intentions* a
   name: 'Ser Reactive',
   kind: 'bot',                  // 'bot' (built-in) or 'model' (external). HUD and logs show it.
   fallbackFor: 'Some Model',    // set only on a stand-in: shown as FALLBACK for Some Model, never as the model
-  chooseLoadout(ctx) -> { ancestry, inspiration, weapon, shield, armor: { head, torso, legs } },
+  chooseLoadout(ctx) -> { ancestry, inspiration, weapon, shield, armor: { head, torso, legs }, blade? },
   reset(info),                  // { side, seed, rules: rules.describe(), decisionTicks }
   decide(obs) -> control,       // called every DECISION_TICKS (6) physics ticks = 10 Hz
 }
@@ -25,9 +25,10 @@ agent picks the rest. Normal matches have an empty `force` and need no manual ro
 |---|---|---|
 | `ancestry` | human, dwarf, elf, orc | same body size, collision and base stats. Modest tradeoffs only (stamina regen, stagger resistance). |
 | `inspiration` | inca, hre, anglosaxon, viking, rome, greece, egypt, ottoman, rus, mexica, haudenosaunee | look only: palette, helm style, banner motif. The rules never see it. |
-| `weapon` | unarmed, hatchet, sword, axe, mace, spear (one-handed) · longsword, greataxe, maul, halberd (two-handed) | |
-| `shield` | none, buckler, round, heater | one-handed weapons only. |
-| `armor` | `{ head, torso, legs }` each `leather \| emerald \| sapphire \| iron \| gold \| ruby \| diamond \| netherite \| null` | materials trade protection, movement, stamina and durability. Emerald is light like leather but protects better; sapphire deepens the stamina pool; ruby hits harder but tires you; netherite shrugs off blows (no health lost where an unbroken piece covers) but is very slow. |
+| `weapon` | unarmed, knuckles, dagger, hatchet, sword, axe, mace, spear (one-handed) · staff, longsword, greataxe, maul, halberd (two-handed) | |
+| `shield` | none, buckler, round, heater, tower | one-handed weapons only. The tower shield is always up (knee to crown, no raise needed) but heavy. |
+| `armor` | `{ head, torso, legs }` each `leather \| emerald \| sapphire \| iron \| bronze \| gold \| ruby \| diamond \| netherite \| null` | materials trade protection, movement, stamina and durability. Emerald is light like leather but protects better; sapphire deepens the stamina pool; ruby hits harder but tires you; netherite shrugs off blows (no health lost where an unbroken piece covers) but is very slow. Durability (how slowly a piece wears) runs leather (lowest) < gold < bronze < sapphire < emerald = iron < ruby < diamond < netherite (highest). |
+| `blade` | steel (default), obsidian, bronze, iron, gold, emerald, sapphire, ruby, diamond, netherite | optional; the weapon's metal. Each scales the weapon's cut, pierce and blunt damage and armour bite. Obsidian is razor sharp but fragile and needs an edged weapon; diamond is fragile too. Left out, the engine forges it from the metal worn most. |
 
 Total cost (weapon + shield + armor, see `catalog.js` / `rules.describe()`) must be ≤ `budget`.
 
