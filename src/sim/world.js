@@ -2,7 +2,7 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, RANGED, RANGED_MIN, SPELL, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS } from './potions.js';
 import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { dirToWorld } from './math.js';
@@ -61,6 +61,7 @@ export function quantizeControl(c) {
       }
     }
     if (a.kind === 'shove' && a.power) act.power = true;
+    if (a.kind === 'shoot' && a.magic) act.magic = true;   // the spell, once the shield has broken
     if (a.kind === 'evade' || a.kind === 'roll' || a.kind === 'slip') act.dir = [round(q(a.dir?.[0], 0.05), 100), round(q(a.dir?.[1] ?? -1, 0.05), 100)];
     out.action = act;
   }
@@ -214,7 +215,7 @@ export function publicSnapshot(f, t) {
     action: a ? {
       kind: a.kind === 'feint' ? 'attack' : a.kind, phase: a.phase,
       progress: round(a.t / Math.max(a.dur, 1e-6), 100), style: a.style ?? null, height: a.height ?? null,
-      elapsed: round(t - a.startedAt, 100), dir: a.dir ?? null,
+      elapsed: round(t - a.startedAt, 100), dir: a.dir ?? null, ranged: a.ranged ?? null,
     } : null,
     staminaBucket: stam > 0.6 ? 'fresh' : stam > 0.25 ? 'winded' : 'exhausted',
     vitality: Math.round(f.vitality / 5) * 5,
@@ -293,7 +294,7 @@ export class World {
       const active = (style === 'thrust' ? 0.16 / m : 2.95 / (weapon.swingSpeed * m)) * (cramp > 1 ? 1.25 : 1) / quick;
       return [windup, active, weapon.recovery * (cramp > 1 ? 1.15 : 1) / (m * quick)];
     }
-    if (kind === 'shoot') { const r = RANGED[f.loadout.ranged] ?? RANGED.arrow; return [r.windup / m, SHOT.activeT, r.recovery / m]; }
+    if (kind === 'shoot') { const r = RANGED[f.shotKind ?? f.loadout.ranged] ?? RANGED.arrow; return [r.windup / m, SHOT.activeT, r.recovery / m]; }
     const t = TIMINGS[kind];
     const mul = kind === 'evade' || kind === 'roll' || kind === 'slip' ? 1 : 1 / m;
     return [t[0] * mul, t[1] * mul, t[2] * mul];
@@ -311,8 +312,8 @@ export class World {
       drink: !!f.potion && !f.potion.drunk,
       // the arm that held the shield is free: a one-hander can throw a jab with it
       punch: !!f.shieldBroken && offHandFree(weapon),
-      // the ranged weapon needs the off hand: no shield, or the shield is gone; and only at long range
-      shoot: (SHIELDS[f.loadout.shield].radius <= 0 || !!f.shieldBroken) && len(sub(opp.pos, f.pos)) >= RANGED_MIN && opp.state !== 'dead',
+      // a shield OR a ranged weapon, never both: the ranged pick at long range; the spell only once a shield has broken, and rarely
+      shoot: len(sub(opp.pos, f.pos)) >= RANGED_MIN && opp.state !== 'dead' && (req.magic ? !!f.shieldBroken && this.t >= (f.spellReadyAt ?? 0) : !!RANGED[f.loadout.ranged]),
     }[kind];
     if (!legal) return false;
     const d = len(sub(opp.pos, f.pos));
@@ -335,6 +336,8 @@ export class World {
     if (opening) f.rollOpenUntil = -1;
     const cost = opening && kind === 'attack' ? 0 : Math.max(0, +this.rules.actionCost(view, { kind, weapon, power }) || 0);
     f.stamina = Math.max(0, f.stamina - cost);
+    f.shotKind = kind === 'shoot' ? (req.magic ? f.loadout.spell : f.loadout.ranged) : null;
+    if (kind === 'shoot' && req.magic) f.spellReadyAt = this.t + SPELL.gap;
     let [windup, active, recovery] = this.timings(f, kind, weapon, req.style, d);
     if (opening) { windup *= 0.6; if (kind === 'drink') { active *= 0.6; recovery *= 0.6; } }
     const a = {
@@ -369,9 +372,9 @@ export class World {
     else if (kind === 'evade') st.evades++;
     else if (kind === 'slip') st.slips = (st.slips ?? 0) + 1;
     else if (kind === 'roll') st.rolls++;
-    else if (kind === 'shoot') st.shots = (st.shots ?? 0) + 1;
+    else if (kind === 'shoot') { st.shots = (st.shots ?? 0) + 1; if (req.magic) st.spells = (st.spells ?? 0) + 1; }
     if (kind === 'drink') a.potion = f.potion.id;
-    if (kind === 'shoot') a.ranged = f.loadout.ranged;
+    if (kind === 'shoot') { a.ranged = f.shotKind; if (req.magic) a.magic = true; }
     const what = a.style ? `${kind} ${a.style.replace('_', ' ')} ${a.height}` : kind;
     this.log('action', f, { kind, style: a.style ?? null, height: a.height ?? null, feint: kind === 'feint', fromRoll: !!opening, power }, `${f.id} starts ${power ? 'a power shove with the haft' : what}${kind === 'feint' ? ' (feint)' : ''}${opening ? ' out of the roll' : ''}`);
     return true;
@@ -436,7 +439,7 @@ export class World {
   // The shot leaves the off hand at chest height, aimed at where the shooter last SAW the target's chest
   // (perception delay), so a target moving across the line makes it miss.
   fire(f) {
-    const r = RANGED[f.loadout.ranged] ?? RANGED.arrow;
+    const r = RANGED[f.action?.ranged ?? f.loadout.ranged] ?? RANGED.arrow;
     const opp = this.other(f);
     const seen = this.perceived(this.fighters.indexOf(opp)).pos;
     const pose = computePose(f);
@@ -449,7 +452,8 @@ export class World {
     const vel = add(scale(dir, r.speed), v(0, r.drop * tof * 0.5, 0));
     const p = { id: ++this.shotSeq, kind: r.id, owner: f.id, pos: from, prev: from, vel, ttl: SHOT.ttl, firedAt: this.t, reflected: 0, passed: null };
     this.projectiles.push(p);
-    this.log('shot', f, { ranged: r.id, shot: p.id, from: from.map((x) => round(x, 100)), dist: round(len(sub(opp.pos, f.pos)), 100) }, `${f.id} ${{ fireball: 'hurls a fireball', iceball: 'hurls an iceball', lightning: 'calls down lightning', arrow: 'looses an arrow', crossbow: 'shoots a crossbow bolt', revolver: 'fires the revolver' }[r.id]}`);
+    const magic = !!f.action?.magic;
+    this.log('shot', f, { ranged: r.id, magic, shot: p.id, from: from.map((x) => round(x, 100)), dist: round(len(sub(opp.pos, f.pos)), 100) }, `${f.id} ${{ fireball: 'hurls a fireball', iceball: 'hurls an iceball', lightning: 'calls down lightning', arrow: 'looses an arrow', crossbow: 'shoots a crossbow bolt', revolver: 'fires the revolver' }[r.id]}${magic ? ' — the shield is gone, so the spell comes out' : ''}`);
   }
 
   stepProjectiles(poses, poses0) {

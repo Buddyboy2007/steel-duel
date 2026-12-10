@@ -41,7 +41,7 @@ export function buildObservation(world, i) {
       clinch: me.clinch ? { role: me.clinch.role, mode: me.clinch.mode ?? 'clinch', t: round(me.clinch.t, 100), choice: me.clinch.choice, tries: me.clinch.tries ?? 0 } : null,
       loadout: me.loadout, profile: me.profile, frame: frameOf(me.loadout), reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
       shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
-      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, range: weaponRange(me.loadout.weapon),
+      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, spellReady: !!me.shieldBroken && world.t >= (me.spellReadyAt ?? 0), range: weaponRange(me.loadout.weapon),
       // my flask for this round: which one, whether it is drunk, and how long it still works
       potion: me.potion ? { id: me.potion.id, drunk: me.potion.drunk, live: me.potion.drunk && world.t < me.potion.until, left: me.potion.drunk ? round(Math.max(0, me.potion.until - world.t), 10) : 0 } : null,
     },

@@ -368,10 +368,11 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     // about one fighter in four carries an enchanted weapon: flaming or frost
     const er = gearRng.next();
     const element = force.element ?? build?.element ?? (weapon === 'unarmed' ? 'none' : er < 0.13 ? 'fire' : er < 0.25 ? 'frost' : 'none');
-    // every fighter carries one ranged weapon, from its own stream so it never shifts the rest of the draw
+    // a shield OR a ranged weapon beside the melee one, never both: no shield means a bow, crossbow or revolver,
+    // from its own stream so it never shifts the rest of the draw
     const rangedRng = makeRng((seed ^ 0x5a7e) >>> 0);
-    const ranged = force.ranged ?? build?.ranged ?? RANGED_IDS[Math.floor(rangedRng.next() * RANGED_IDS.length)];
-    return { ancestry, inspiration, weapon, blade, element, ranged, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+    const ranged = shield !== 'none' ? 'none' : force.ranged ?? build?.ranged ?? RANGED_IDS[Math.floor(rangedRng.next() * RANGED_IDS.length)];
+    return { ancestry, inspiration, weapon, blade, element, ranged, ...(force.spell ?? build?.spell ? { spell: force.spell ?? build.spell } : {}), shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
   // One flask a round. Personality and gear tilt it; a little variety between rounds.
@@ -420,6 +421,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   // Ranged play. Returns null when there is nothing to do with shots this tick.
   function rangedMove(obs, d, stam, handFree, oa) {
     const me = obs.me, t = obs.t;
+    const canShoot = !!RANGED[me.loadout.ranged] || !!me.spellReady;   // the ranged pick, or a spell once the shield broke
     const inc = (obs.projectiles ?? []).filter((p) => p.eta != null).sort((a, b) => a.eta - b.eta)[0];
     const drawing = oa?.kind === 'shoot' && oa.phase === 'windup';
     const shielded = me.shield.radius > 0 && me.shieldRaise > 0.5;
@@ -429,7 +431,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     let arrive = null, key = null, height = 1.3, kind = null;
     if (inc && !shielded) { arrive = inc.eta; key = mem.shotPlan?.key ?? `s${inc.id}`; height = inc.pos[1]; kind = inc.kind; }
     else if (drawing) {
-      const R = RANGED[obs.opp.loadout?.ranged] ?? RANGED.arrow;
+      const R = RANGED[oa.ranged ?? obs.opp.loadout?.ranged] ?? RANGED.arrow;
       // the draw's true length shows in its own progress (their speed scales it), not in the catalogue
       const drawT = oa.progress > 0.05 ? oa.elapsed / oa.progress : R.windup;
       // what I see of the draw is a reaction-time old
@@ -460,13 +462,18 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       return { move: [mem.strafe * (sp.act?.kind === 'attack' ? 0 : 0.8), P.aggression * 0.7], guard: sp.guard && arrive < 0.4 ? sp.guard : undefined, intent: 'shot-wait', reason: `${reason} — waiting for it` };
     }
     // kiting: a quick back-step opens the gap faster than walking backwards ever could
-    if (handFree && t < mem.kiteUntil && d < RANGED_MIN && d > (obs.opp.reach ?? 1.5) + 0.4 && me.state === 'idle' && stam > 0.4 && shotRng.chance(0.08)) {
+    if (canShoot && t < mem.kiteUntil && d < RANGED_MIN && d > (obs.opp.reach ?? 1.5) + 0.4 && me.state === 'idle' && stam > 0.4 && shotRng.chance(0.08)) {
       return { action: { kind: 'evade', dir: [mem.strafe * 0.3, -1] }, intent: 'kite', reason: 'back-step out to shooting range' };
     }
-    // my own shot: long range, hand free, nothing better to do
-    if (handFree && d >= RANGED_MIN + 0.05 && t >= mem.nextShotAt && me.state === 'idle' && stam > 0.25 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) {
+    // my own shot: long range, nothing better to do
+    if (canShoot && d >= RANGED_MIN + 0.05 && t >= mem.nextShotAt && me.state === 'idle' && stam > 0.25 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) {
       mem.nextShotAt = t + shotRng.range(0.4, 1.4) / (0.4 + P.ranged);
-      if (shotRng.chance(0.55 + P.ranged * 0.4)) {
+      // the shield has broken: now and then the spell instead (the engine allows one only every SPELL.gap s)
+      if (me.spellReady && shotRng.chance(0.6)) {
+        const r = RANGED[me.loadout.spell];
+        return { action: { kind: 'shoot', magic: true }, intent: 'cast', reason: `shield gone: ${r?.name ?? 'spell'} from ${d.toFixed(1)} m` };
+      }
+      if (RANGED[me.loadout.ranged] && shotRng.chance(0.55 + P.ranged * 0.4)) {
         const r = RANGED[me.loadout.ranged];
         return { action: { kind: 'shoot' }, intent: 'shoot', reason: `${r?.name ?? 'shot'} from ${d.toFixed(1)} m` };
       }
@@ -537,7 +544,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const handFree = (me.shield?.radius ?? 0) <= 0;
     if (handFree && t >= mem.nextKiteRoll) {
       mem.nextKiteRoll = t + 4;
-      if (d > oppReach + 0.4 && shotRng.chance(P.ranged * 0.8)) mem.kiteUntil = t + shotRng.range(3, 6);
+      if (d > oppReach + 0.4 && shotRng.chance(RANGED[me.loadout.ranged] ? P.ranged * 0.8 : me.spellReady ? 0.25 + P.ranged * 0.3 : 0)) mem.kiteUntil = t + shotRng.range(3, 6);
     }
     if (handFree && t < mem.kiteUntil && !retreating) wantD = Math.max(wantD, RANGED_MIN + 0.7);
     let fwd = Math.max(-1, Math.min(1, (d - wantD) * 2.2));

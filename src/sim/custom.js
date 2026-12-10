@@ -15,7 +15,7 @@ import { ROSTER, ROSTER_BY_ID, identityOf } from './roster.js';
 // The fight engine (src/agents/reactive.js) pilots every fighter; the intro card says that.
 export const AI_IDS = ROSTER.map((r) => r.id);
 
-const GEAR_KEYS = ['weapon', 'shield', 'blade', 'element', 'ranged', 'ancestry', 'armor'];
+const GEAR_KEYS = ['weapon', 'shield', 'blade', 'element', 'ranged', 'spell', 'ancestry', 'armor'];
 const SLOTS = ['head', 'torso', 'legs'];
 
 // Clean one corner: unknown ids are dropped (the fighter picks instead), and the hand rule is applied
@@ -33,7 +33,10 @@ export function cleanCorner(c = {}, fallbackAi = 'claude') {
   if (gear.weapon && WEAPONS[gear.weapon].hands === 2) gear.shield = 'none';
   if (BLADES[g.blade]) gear.blade = g.blade;
   if (ELEMENTS[g.element]) gear.element = g.element;
-  if (RANGED[g.ranged]) gear.ranged = g.ranged;
+  // a shield OR a ranged weapon: picking a bow, crossbow or revolver (and no shield) leaves the off hand bare
+  if (RANGED[g.ranged] && !RANGED[g.ranged].magic) { gear.ranged = g.ranged; if (!SHIELDS[g.shield]) gear.shield = 'none'; }
+  const spell = RANGED[g.spell]?.magic ? g.spell : RANGED[g.ranged]?.magic ? g.ranged : null;
+  if (spell) gear.spell = spell;
   if (ANCESTRIES[g.ancestry]) gear.ancestry = g.ancestry;   // frame size: a test preset like the rest
   if (g.armor && typeof g.armor === 'object') {
     const armor = {};
