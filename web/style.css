@@ -22,3 +22,8 @@ body.clean #hud, body.clean #hints, body.nohud #hud, body.nohud #hints { display
   letter-spacing: .2em; color: #c7a35a; border: 1px solid #c7a35a; border-radius: .2rem; background: rgba(14, 11, 9, .8); pointer-events: none; z-index: 4; }
 body.full #autobadge, body.nohud #autobadge { right: .8rem; top: .8rem; }
 body.clean #autobadge { display: none; }
+
+#sound-enable { position: fixed; right: 1rem; bottom: 1.2rem; z-index: 8; border: 1px solid #c7a35a; border-radius: .3rem; padding: .42rem .7rem; color: #efe3c8; background: #241a10; cursor: pointer; font: .84rem ui-monospace, monospace; }
+#sound-enable[hidden] { display: none; }
+
+#kenshi-debug { position: fixed; z-index: 8; left: 25%; right: 25%; bottom: 3.1rem; color: #ffebc7; font: .84rem ui-monospace, monospace; text-align: center; text-shadow: 1px 2px 3px #000; pointer-events: none; }

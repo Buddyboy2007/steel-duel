@@ -38,7 +38,7 @@ const GradeShader = {
 };
 
 export function makePost(renderer, scene, camera, { enabled = true, grim = false } = {}) {
-  if (!enabled) return { render: () => renderer.render(scene, camera), setSize() {}, punch() {}, flash() {}, enabled: false };
+  if (!enabled) return { render: () => renderer.render(scene, camera), setSize() {}, punch() {}, flash() {}, calm() {}, enabled: false };
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), grim ? 0.55 : 0.42, 0.6, 0.82);
@@ -54,6 +54,8 @@ export function makePost(renderer, scene, camera, { enabled = true, grim = false
     setSize(w, h) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); },
     punch(k = 1) { punchV = Math.min(1.4, punchV + k); },
     flash(k = 1) { flashV = Math.min(1, flashV + k); },
+    // the finishing blow is shown sharp: no lens shove, no colour split
+    calm() { punchV = 0; flashV = 0; },
     render(dt) {
       t += dt; punchV *= Math.exp(-dt * 9); flashV *= Math.exp(-dt * 2.5);
       grade.uniforms.time.value = t % 100; grade.uniforms.punch.value = punchV; grade.uniforms.flash.value = flashV;

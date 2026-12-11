@@ -16,7 +16,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import rules from '../src/rules/index.js';
 import { Series } from '../src/sim/series.js';
 import { Match, SCENARIOS, DEFAULT_SCENARIO, registerScenario } from '../src/sim/match.js';
-import { scenarioFrom, randomMatchup, cornersFromParams } from '../src/sim/custom.js';
+import { scenarioFrom, randomMatchup, cornersFromParams, AI_IDS } from '../src/sim/custom.js';
 import { setActivePicks, cornerColors } from '../src/sim/roster.js';
 import { DT, ARENA } from '../src/sim/world.js';
 import { computePose } from '../src/sim/pose.js';
@@ -27,15 +27,21 @@ import { skinFor } from '../src/sim/vanity.js';
 import { buildArena } from './arena.js';
 import { mapFor, MAPS } from './maps.js';
 import { makePost } from './post.js';
+import { Heft } from './heft.js';
+import { Flow } from './flow.js';
+import { loadKenshi, blendKenshi } from './kenshi-motion.js';
+import { Gore, cutFor, CUTS, restOf } from './gore.js';
 import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
 import { CombatFX, GLOW, STAR } from './fx.js';
+import { Spectacle } from './spectacle.js';
+import { loadWorkshopArmor } from './workshop-armor.js';
 import { ShotView, SHOT_IMPACT } from './shots.js';
 import { BloodFX } from './blood.js';
 import { ArmorDebris } from './debris.js';
 import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
-import { sfx, isMuted, music } from './sound.js';
+import { sfx, isMuted, music, resumeSound, onSoundState } from './sound.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
@@ -46,7 +52,19 @@ const seed = (q.has('seed') && Number.isFinite(+q.get('seed')) ? +q.get('seed') 
 // Menu picks (?red={json}&blue={json}) or an Auto roll become a run-time scenario; replays carry its definition.
 // Each AI's colour/flag/stance picks: the server's data/picks.json merged over the defaults (roster.js).
 try { const r = await fetch('/api/picks', { cache: 'no-store' }); if (r.ok) setActivePicks((await r.json()).picks ?? {}); } catch { /* defaults */ }
-const corners = auto ? randomMatchup(seed) : cornersFromParams(q);
+// Gauntlet (Auto): the winner stays on. ?king=<ai> keeps last episode's champion in the red corner against a
+// fresh challenger; ?streak counts the defences. A draw, or GAUNTLET_MAX defences, opens the field again.
+const GAUNTLET_MAX = 7;
+const king = auto && AI_IDS.includes(q.get('king')) ? q.get('king') : null;
+function gauntletMatchup(s0) {
+  for (let i = 0; i < 400; i++) {
+    const m = randomMatchup((s0 + i * 7919) >>> 0);
+    if (m.red.ai === king) return m;
+    if (m.blue.ai === king) return { red: m.blue, blue: m.red };
+  }
+  return randomMatchup(s0);
+}
+const corners = auto ? (king ? gauntletMatchup(seed) : randomMatchup(seed)) : cornersFromParams(q);
 const scenario = corners ? registerScenario('custom-menu', scenarioFrom(corners))
   : SCENARIOS[q.get('scenario')] ? q.get('scenario') : DEFAULT_SCENARIO;
 const bestOf = Math.max(1, Math.round(num('bestOf', num('rounds', 3))));
@@ -55,7 +73,7 @@ const simSpeed = Math.max(0.1, num('speed', 1));
 const clean = q.get('clean') === '1', publish = q.get('publish') !== '0', fast = q.get('fast') === '1';
 document.body.classList.toggle('clean', clean);
 document.body.classList.toggle('full', q.get('full') === '1');
-if (q.get('auto') === '1') { const b = document.getElementById('autobadge'); b.textContent = `AUTO · EP ${+q.get('ep') || 1}`; b.classList.remove('hidden'); }
+if (q.get('auto') === '1') { const b = document.getElementById('autobadge'); b.textContent = `AUTO · EP ${+q.get('ep') || 1}${king ? ` · GAUNTLET ${+q.get('streak') || 1}` : ''}`; b.classList.remove('hidden'); }
 
 // Card and pause lengths, in seconds. Short on purpose: the fight is the show.
 const D = fast
@@ -85,6 +103,7 @@ const stage = document.getElementById('stage');
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.localClippingEnabled = true;   // severing finishers clip meshes at the cut (gore.js)
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -101,6 +120,7 @@ const post = makePost(renderer, scene, camera, { enabled: q.get('fx') !== '0', g
 // weight on impact (view only): a heavy blow freezes the picture for a few frames (hitstop), a finishing blow
 // drops the fight into slow motion for a beat, and both kick the lens
 const impact = { stop: 0, slow: 0 };
+const heft = new Heft();                             // whole-body windups and recoil, view only (heft.js)
 function resize() {
   const r = stage.getBoundingClientRect();
   renderer.setSize(Math.max(1, r.width), Math.max(1, r.height), false);
@@ -109,6 +129,7 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
+const workshopLoaded = q.get('armor') !== 'classic' && await loadWorkshopArmor();
 const views = {};
 const IDS = series.identity ?? {};
 const SHADES = IDS.red && IDS.blue ? cornerColors(IDS.red.color, IDS.blue.color) : {};
@@ -176,11 +197,15 @@ function updateDust(dt) {
 
 // slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
 const fx = new CombatFX(scene);
+const spectacle = new Spectacle(scene, fx, vfxRng);
+const floorSlam = {};
+const brokenHelm = {};
 const debris = new ArmorDebris(scene);
 // arrows, bolts, bullets and spells in flight (shots.js)
 const shots = new ShotView(scene, burst);
 // blood: sprays from wounds, drips while bleeding, splats on the sand (blood.js)
 const blood = new BloodFX(scene, vfxRng);
+const gore = new Gore(scene, (c) => new FighterView({ side: c, name: series.names[c], kind: series.kinds[c], fallbackFor: series.fallbackFor[c], loadout: LO[c], identity: IDS[c] ?? null, shades: SHADES[c] ?? null }), blood);
 // a swing's trail takes the enchantment's glow, else a pale tint of the blade's metal
 const trailCache = new Map();
 function trailColor(lo) {
@@ -245,7 +270,8 @@ function capture(m) {
   for (const c of COLORS) { const s = sn[series.simSide(c) === 'red' ? 0 : 1]; out[c] = { snap: s, pose: computePose(s) }; }
   return out;
 }
-function resetView() { shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.red = flow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); rags = ragsOf(cur()); spawnRagdolls(); }
+function resetView() { gore.clear(); spectacle.reset(); for (const c of COLORS) delete floorSlam[c]; shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.reset('red'); flow.reset('blue'); prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); for(const c of COLORS) { brokenHelm[c] = (now_[c]?.snap?.armorCondition?.head ?? 1) <= .001; if(views[c])views[c].helmetShattered=brokenHelm[c]; }
+  rags = ragsOf(cur()); spawnRagdolls(); }
 
 // Ragdolls for fighters who go down, knocked down or defeated (view only: the sim and its hash never see them).
 // The fall starts from the last standing pose, shoved along the blow that dropped them, and steps at a fixed rate
@@ -269,6 +295,19 @@ function blowOn(c, from, opp, sinceIdx) {
   }
   return null;
 }
+// A blade's finishing blow cuts the body apart where it landed (view only, see gore.js): the body's ragdoll is
+// copied, and each copy treats the other's side of the cut as ghosts.
+function severIf(c, body, blow) {
+  const o = COLORS.find((x) => x !== c);
+  const key = cutFor(blow, now_[o]?.snap?.loadout?.weapon, cur().world.tick);
+  if (!key) return;
+  const cut = CUTS[key];
+  const piece = Object.assign(Object.create(Object.getPrototypeOf(body)), structuredClone({ ...body }));
+  body.sever(cut.piece);
+  const dmg = blow.damage ?? 14;
+  piece.sever(restOf(cut.piece), { dir: blow.dir, power: Math.min(6, 2.4 + dmg * 0.06), up: key === 'head' ? 4.2 : key === 'waist' ? 1.6 : 3.0 });
+  (rags.cut ??= {})[c] = { key, rag: piece };
+}
 function spawnRagdolls() {
   const evLen = cur().world.events.length;
   for (const c of COLORS) {
@@ -284,7 +323,7 @@ function spawnRagdolls() {
       // already on the ground: later hits shove the body; a defeat lets go of the weapon
       const blow = blowOn(c, now_[c], now_[o], rags.seen[c]);
       if (blow) r.shove(blow);
-      if (st === 'dead' && r.kind !== 'dead') { r.kind = 'dead'; r.release(); if (blow) r.launch(blow, true); }
+      if (st === 'dead' && r.kind !== 'dead') { r.kind = 'dead'; r.release(); if (blow) { r.launch(blow, true); severIf(c, r, blow); } }
       rags.seen[c] = evLen;
       continue;
     }
@@ -295,7 +334,7 @@ function spawnRagdolls() {
     const u = rags.up[c], rising = u && mixPose(u.from, from.pose, ease(u.t / GETUP), from.snap.yaw);
     rags[c] = new Ragdoll({ from: rising || from.pose, prev: !rising && before && !isDown(before.snap.state) ? before.pose : null, dtPose: DT, blow, keepWeapon: st === 'down' });
     rags[c].kind = st;
-    if (st === 'dead') rags[c].launch(blow);          // a defeat flies back from the impact; a knockdown just falls
+    if (st === 'dead') { rags[c].launch(blow); severIf(c, rags[c], blow); }   // a defeat flies back from the impact; a knockdown just falls
     rags.up[c] = null; rags.seen[c] = evLen;
   }
 }
@@ -308,6 +347,7 @@ function stepRagdolls(dt) {
     const me = now_[c].snap, o = now_[COLORS.find((x) => x !== c)].snap;
     const obstacles = isDown(o.state) ? [] : [{ x: o.pos[0], z: o.pos[2], r: 0.26, top: 1.75 }];
     r.advance(dt * ragRate, obstacles, me.state === 'down' ? { x: me.pos[0], z: me.pos[2] } : null);
+    rags.cut?.[c]?.rag.advance(dt * ragRate, obstacles, null);
   }
 }
 function poseFor(c, alpha) {
@@ -316,26 +356,16 @@ function poseFor(c, alpha) {
   if (!u) return p;
   return mixPose(u.from, p, ease(u.t / GETUP), now_[c].snap.yaw);
 }
-// Flow: the drawn body follows the sim's pose through a short critically-damped ease (sim time, ~45 ms), so a
-// change of state (guard to swing, stagger to stance, a new action) blends instead of snapping between ticks.
-// The weapon and flask ride the smoothed hand, so nothing separates from the grip. View only; the sim never sees it.
-const FLOW_TAU = 0.045, FLOW_SNAP = 0.9;              // seconds; a jump bigger than this (metres) is a cut, not motion
-const flow = { red: null, blue: null };
-function flowPose(c, p, dt) {
-  const s = flow[c];
-  if (!s || rags[c] || rags.up[c] || !(dt >= 0)) { flow[c] = p && !rags[c] ? clonePose(p) : null; return p; }
-  if (Math.hypot(...[0, 1, 2].map((i) => p.joints.pelvis[i] - s.joints.pelvis[i])) > FLOW_SNAP) { flow[c] = clonePose(p); return p; }
-  const k = dt > 0 ? 1 - Math.exp(-dt / FLOW_TAU) : 0;
-  const E = (a, b) => { a[0] += (b[0] - a[0]) * k; a[1] += (b[1] - a[1]) * k; a[2] += (b[2] - a[2]) * k; return a; };
-  for (const j in p.joints) s.joints[j] = s.joints[j] ? E(s.joints[j], p.joints[j]) : [...p.joints[j]];
-  const off = (w, hand) => [w[0] - hand[0], w[1] - hand[1], w[2] - hand[2]];
-  const at = (hand, o) => [hand[0] + o[0], hand[1] + o[1], hand[2] + o[2]];
-  const hR = s.joints.handR, oa = off(p.weapon.a, p.joints.handR), ob = off(p.weapon.b, p.joints.handR);
-  const out = { ...p, joints: { ...s.joints }, weapon: { ...p.weapon, a: at(hR, oa), b: at(hR, ob) } };
-  if (p.shield) { s.shield = s.shield ? { ...p.shield, center: E(s.shield.center, p.shield.center), normal: E(s.shield.normal, p.shield.normal) } : clonePose({ joints: {}, shield: p.shield }).shield; out.shield = { ...p.shield, center: [...s.shield.center], normal: [...s.shield.normal] }; }
-  else s.shield = null;
-  if (p.flask) out.flask = { ...p.flask, at: [...s.joints.handL] };
-  return out;
+// Flow (flow.js): the drawn body follows the hefted pose through a critically damped spring, so a change of state
+// blends with continuous velocity instead of snapping between ticks. Ragdolls and get-ups bypass it. View only.
+const flow = new Flow();
+let kenshiMotion = null;
+const kenshiDebug = q.get('motionDebug') === '1' ? Object.assign(document.createElement('output'), { id: 'kenshi-debug' }) : null;
+if (kenshiDebug) document.body.append(kenshiDebug);
+if (q.get('kenshi') !== '0') void loadKenshi().then(pack => { kenshiMotion = pack; });
+function flowPose(c, p, dt, ref) {
+  if (!p || rags[c] || rags.up[c]) { flow.reset(c); return p; }
+  return flow.apply(c, p, dt, now_[c].snap, ref);
 }
 function clonePose(p) {
   const joints = {}; for (const j in p.joints) joints[j] = [...p.joints[j]];
@@ -352,7 +382,24 @@ function onEvent(e) {
   const poseOf = (id) => now_?.[col(id)]?.pose;
   if (STATUS_TYPES.has(e.type) && e.text) status = named(e.text);
   logLine(e);
-  if (e.type === 'hit') {
+  if (e.type === 'bolt' && e.at) {
+    spectacle.bolt(e.at);
+    spectacle.shock(e.at, '#daccff', .82);
+    burst(e.at, '#e1dbff', 24, 4, 5);
+    fx.sprite([e.at[0], .8, e.at[2]], GLOW, '#d1b3ff', { size: 1.5, grow: 2.7, dur: .44, alpha: .72 });
+    sfx.thunder(); kick(.28);
+  } else if (e.type === 'erupt' && e.at) {
+    spectacle.shock(e.at, '#ffb66a', 1.6);
+    spectacle.shock([e.at[0],.08,e.at[2]], '#ff5516', 2.3);
+    spectacle.spire(e.at);
+    spectacle.scatter(e.at, '#8c4028', 1.15, 32);
+    dustBurst(e.at, 48, 3.6); burst(e.at, '#ff5d1a', 76, 6.2, -2);
+    for (let i = 0; i < 3; i++) fx.sprite([e.at[0], .5+i*.6, e.at[2]], GLOW, i ? '#ff751c' : '#ffd085', {size:1.2,grow:2.7,dur:.56+i*.10,alpha:.62});
+    sfx.groundSlam(.95); kick(.48,.60);
+  } else if (e.type === 'zone_hit' && e.at) {
+    fx.sprite(e.at, GLOW, RANGED[e.spell]?.color ?? '#fff0b0', {size:.68,grow:2.1,dur:.29,alpha:.6});
+    if (e.area === 'wave') { dustBurst(e.at, 24, 2.9); sfx.groundSlam(.60); kick(.32); }
+  } else if (e.type === 'hit') {
     const p = poseOf(e.target); const c = col(e.target);
     const J = p?.joints; const at = J ? (e.zone === 'head' ? J.head : e.zone === 'legs' ? J.kneeL : e.zone === 'arms' ? J.elbowR : J.chest) : [0, 1, 0];
     const pt = e.at ?? at, heavy = Math.min(1.6, 0.8 + (e.damage ?? 8) / 25);
@@ -367,7 +414,14 @@ function onEvent(e) {
     if (e.element === 'fire') burst(pt, '#ff8a2a', 14, 1.6, -1.5);       // embers drift up
     if (e.element === 'frost') burst(pt, '#d8f6ff', 14, 2.4, 6);
     fx.hit(pt, { held: !!e.held, element: e.element, heavy });
+    if (!e.haft && now_?.[col(e.who)]?.snap?.loadout?.weapon === 'maul') {
+      const floor = [pt[0], .04, pt[2]];
+      spectacle.shock(floor, '#d5a875', 1.05); spectacle.scatter(floor, MAPDEF.floor.base, .96);
+      dustBurst(floor, 50, 3.4); sfx.groundSlam(.95); kick(.53,.65);
+    }
     if (c) views[c].flash(e.held ? '#ffe2a0' : '#ff2a12', 0.24);
+    const tp = now_?.[c]?.snap?.pos, ap2 = now_?.[col(e.who)]?.snap?.pos;
+    if (c && tp && ap2) heft.struck(c, [tp[0] - ap2[0], tp[2] - ap2[2]], e.damage, e.held);
   } else if (e.type === 'block' || e.type === 'parry' || e.type === 'glance') {
     const p = poseOf(e.who); const c = col(e.who);
     const at = e.by === 'shield' && p?.shield ? p.shield.center : p ? p.weapon.b : [0, 1, 0];
@@ -381,7 +435,17 @@ function onEvent(e) {
     burst(p?.joints?.chest ?? [0, 1, 0], '#ffffff', 40, 3.5);
     if (c) views[c].flash('#ffffff', 0.4);
     // the broken armour tears off and flies apart
-    if (e.type === 'armor_break' && c && e.slot) debris.shatter(views[c].armor?.[e.slot] ?? [], p?.joints?.chest ?? [0, 1, 0]);
+    if (e.type === 'armor_break' && c && e.slot === 'head') {
+      const head = p?.joints?.head;
+      const from = poseOf(e.by ?? e.attacker)?.joints?.chest;
+      if (head && !brokenHelm[c]) {
+        brokenHelm[c] = true;
+        views[c].helmetShattered = true;
+        debris.shatterHelmet(views[c].helm, head, from ? head.map((v,i) => v-from[i]) : undefined);
+      }
+    } else if (e.type === 'armor_break' && c && e.slot) {
+      debris.shatter(views[c].armorPieces(e.slot), p?.joints?.chest ?? [0, 1, 0]);
+    }
     // a splintering shield bursts apart the same way, into more pieces
     if (e.type === 'shield_break' && c && views[c].shieldGrp) debris.shatter([views[c].shieldGrp], p?.joints?.chest ?? [0, 1, 0], { shards: 18, min: 12, whole: false });
   } else if (e.type === 'knockdown' || e.type === 'throw') {
@@ -393,6 +457,8 @@ function onEvent(e) {
     if (at) {
       fx.sprite(at, GLOW, R?.color ?? '#ffffff', { size: e.ranged === 'revolver' ? 0.35 : e.ranged === 'arrow' || e.ranged === 'crossbow' ? 0.08 : 0.4, grow: 1.8, dur: 0.16, alpha: 0.9 });
       if (e.ranged === 'revolver') burst(at, '#9a948a', 12, 0.7, -0.6);
+      if (e.area === 'wave' && e.center) { spectacle.scatter(e.center, MAPDEF.floor.base, 1.06, 25); dustBurst(e.center, 38, 3.1); sfx.groundSlam(.78); kick(.36); }
+      if (R?.magic) fx.ring(at, R.color, { size: .20, grow: 3.4, dur: .23, alpha: .55 });
       if (e.ranged === 'lightning') fx.ring(at, '#c8b8ff', { size: 0.06, grow: 5, dur: 0.22 });
     }
   } else if (e.type === 'shot_hit' || e.type === 'shot_block' || e.type === 'shot_parry' || e.type === 'reflect' || e.type === 'shot_spent') {
@@ -403,6 +469,16 @@ function onEvent(e) {
       burst(at, I[0], I[1], I[2], I[3]);
       fx.sprite(at, GLOW, I[4], { size: e.type === 'shot_hit' ? 0.45 : 0.32, grow: 2, dur: 0.22, alpha: 0.9 });
       if (e.type === 'shot_hit') {
+        if (RANGED[e.ranged]?.magic) {
+          const big = ['meteor','fireball','holy'].includes(e.ranged), color = RANGED[e.ranged].color;
+          fx.sprite(at, GLOW, color, { size:big ? 1.55 : .92,grow:2.6,dur:big ? .55 : .40,alpha:.87 });
+          fx.sprite(at, STAR, '#fff6dc', {size: big ? 1.27 : .59,grow:1.55,dur:.24,alpha:.82});
+          fx.ring(at, color, {size:.24,grow:big ? 7 : 5,dur:.42,alpha:.65});
+          const floor = [at[0],.045,at[2]];
+          spectacle.shock(floor,color,big ? 1.25 : .72);
+          if (big) { spectacle.scatter(floor, MAPDEF.floor.base,.78,16); dustBurst(floor,30,2.6); }
+          sfx.groundSlam(big ? .67 : .3); kick(big ? .38 : .19);
+        }
         const c = col(e.who), flesh = !/held|armou?r/.test(e.note ?? '');
         if (flesh && (e.ranged === 'arrow' || e.ranged === 'crossbow' || e.ranged === 'revolver') && (e.damage ?? 0) > 0) {
           const ap = poseOf(e.attacker)?.joints?.chest, dir = ap ? norm3([at[0] - ap[0], 0, at[2] - ap[2]]) : null;   // out the far side
@@ -480,16 +556,48 @@ function breakdownText(row, km) {
   const why = (d, who) => (d ? `${nameOf(who)} ${((e.tick - d.tick) * DT).toFixed(1)} s earlier: “${d.intent}”${d.reason ? ` (${d.reason})` : ''}.` : '');
   return `${named(e.text)}. ${why(da, actor)} ${why(dt_, target)}`.replace(/\s+/g, ' ').trim();
 }
+// The round's highlights: up to three big moments before the key one (armor and shields giving way, knockdowns,
+// throws, parries, the heaviest hits), spaced apart so the clips never overlap, in the order they happened.
+const HL_PRE = 50, HL_POST = 40, KEY_PRE = 150, KEY_POST = 60;
+function highlights(row, km) {
+  const ev = row.replay.events ?? [], scored = [];
+  for (const e of ev) {
+    if (e === km.e || e.tick > km.e.tick - KEY_PRE - HL_POST) continue;
+    const s = e.type === 'armor_break' ? 7 : e.type === 'shield_break' ? 7 : e.type === 'knockdown' ? 8 : e.type === 'throw' ? 6
+      : e.type === 'hit' ? (e.damage ?? 0) / 6 + (e.counter ? 2 : 0) : e.type === 'shot_hit' ? (e.damage ?? 0) / 6 : e.type === 'parry' || e.type === 'shot_parry' ? 3 : 0;
+    if (s >= 2.5) scored.push({ e, s });
+  }
+  scored.sort((x, y) => y.s - x.s);
+  const pick = [];
+  for (const c of scored) { if (pick.length >= 3) break; if (pick.every((p) => Math.abs(p.e.tick - c.e.tick) > HL_PRE + HL_POST + 20)) pick.push(c); }
+  const label = (e) => ({ armor_break: 'Armor gives way', shield_break: 'Shield shattered', knockdown: 'Knockdown', throw: 'Thrown', parry: 'The parry', shot_parry: 'The parry' })[e.type] ?? 'Big hit';
+  return pick.sort((x, y) => x.e.tick - y.e.tick).map((p, i) => ({ e: p.e, label: `Highlight ${i + 1}: ${label(p.e)}`, pre: HL_PRE, post: HL_POST, freeze: false }));
+}
 function startReplay(row) {
   const km = keyMoment(row);
   if (!km) return false;
-  // Rewinding re-simulates the round up to the key moment. Done in one go it blocked the page for seconds at
-  // every round end (the stream froze "after a strike"), so it runs a few milliseconds per frame (seekReplay)
-  // while the finished round stays on screen, and the replay only takes over once it has caught up.
+  // The reel: the highlights, then the key moment (the finishing blow when there was one), which holds still.
+  // Rewinding re-simulates the round. Done in one go it blocked the page for seconds at every round end (the
+  // stream froze "after a strike"), so it runs a few milliseconds per frame (seekReplay) while the finished round
+  // stays on screen. One re-simulation runs forward through every clip, fast-forwarding the gaps between them.
+  const clips = [...highlights(row, km), { e: km.e, label: km.label, pre: KEY_PRE, post: KEY_POST, freeze: true }];
   const sm = new Match({ replay: row.replay, rules });
   sm.replies = series.match.replies;
-  replayPlan = { km, tick: km.e.tick, end: km.e.tick + 60, text: breakdownText(row, km), frozen: 0, label: `${km.label} · round ${row.n}`, row,
-    seek: sm, seekTo: Math.max(0, km.e.tick - 150) };
+  replayPlan = { row, clips, ci: -1, seek: sm };
+  return nextClip(replayPlan);
+}
+// move the reel on to its next clip; false once there is none
+function nextClip(P) {
+  const c = P.clips[++P.ci];
+  if (!c) return false;
+  const n = P.clips.length;
+  Object.assign(P, { km: c, tick: c.e.tick, end: c.e.tick + c.post, freeze: c.freeze, frozen: 0, frozenT: 0,
+    text: breakdownText(P.row, c), label: `${c.label} · round ${P.row.n}${n > 1 ? ` · ${P.ci + 1}/${n}` : ''}`,
+    seekTo: Math.max(0, c.e.tick - c.pre) });
+  if (!P.seek && replayM) {
+    // carry on in the same re-simulation; its fallen bodies are rebuilt fresh at the next clip
+    P.seek = replayM; replayM = null; ragStore.delete(P.seek); resetView();
+  }
   return true;
 }
 // returns true while still rewinding
@@ -528,7 +636,7 @@ function advanceSim(dt, speed) {
     now_ = capture(cur());
     spawnRagdolls();
     if (!alive) { acc = 0; break; }
-    if (replayM && replayPlan && !replayPlan.frozen && cur().world.tick >= replayPlan.tick) { replayPlan.frozen = 1; acc = 0; break; }
+    if (replayM && replayPlan?.freeze && !replayPlan.frozen && cur().world.tick >= replayPlan.tick) { replayPlan.frozen = 1; acc = 0; break; }
   }
   return alive;
 }
@@ -559,7 +667,7 @@ function tickShow(dt) {
       break;
     }
     case 'fight': {
-      if (impact.stop > 0) { impact.stop -= dt; ragRate = 0; }
+      if (impact.stop > 0) { impact.stop = Math.min(impact.stop, 0.2) - Math.max(dt, 1 / 60); ragRate = 0; }   // never longer than a blink
       else if (impact.slow > 0) { impact.slow -= dt; ragRate = 0.3 * simSpeed; advanceSim(dt, 0.3 * simSpeed); }
       else advanceSim(dt, simSpeed);
       if (w.over) S.banner = w.winner ? `${nameOf(w.winner)}${w.endReason ? ' · ' + w.endReason : ''}` : 'DRAW';
@@ -575,16 +683,17 @@ function tickShow(dt) {
     }
     case 'replay': {
       const P = replayPlan;
-      if (seekReplay(P)) { S.breakdown = { title: P.label, text: 'Rewinding to the key moment…', speed: 0 }; status = 'Rewinding to the key moment'; break; }
+      if (seekReplay(P)) { S.breakdown = { title: P.label, text: P.ci ? 'On to the next moment…' : 'Rewinding the round…', speed: 0 }; status = 'Rewinding to the next moment of the round'; break; }
       const tk = cur().world.tick;
       let speed, title = P.label;
       if (P.frozen === 1) { speed = 0; P.frozenT = (P.frozenT ?? 0) + dt; if (P.frozenT > D.freeze) P.frozen = 2; }
+      else if (!P.freeze) speed = tk < P.tick - 15 ? 0.8 : tk < P.tick ? 0.3 : 0.55;   // a highlight: brisk, slowing over the moment
       else speed = tk < P.tick - 40 ? 0.7 : tk < P.tick ? 0.25 : 0.4;
       S.breakdown = { title, text: P.text, speed };
-      status = 'Replay of the key moment, with what each fighter had decided';
+      status = P.freeze ? 'Replay of the key moment, with what each fighter had decided' : 'Round highlights';
       ragRate = speed * simSpeed;
       const alive = speed > 0 ? advanceSim(dt, speed * simSpeed) : true;
-      if (!alive || tk >= P.end) { stopReplay(); afterRound(); }
+      if (!alive || tk >= P.end) { if (!nextClip(P)) { stopReplay(); afterRound(); } }
       break;
     }
     case 'winner':
@@ -599,6 +708,11 @@ function nextEpisode() {
   S.leaving = true;
   const n = new URLSearchParams(location.search); n.delete('seed'); n.set('auto', '1');
   n.set('ep', String((+n.get('ep') || 1) + 1));
+  // winner stays on: carry the champion's AI into the next episode, until a draw or the streak cap
+  const champAi = series.champion ? corners?.[series.champion]?.ai : null;
+  const streak = champAi && champAi === king ? (+q.get('streak') || 1) + 1 : 1;
+  if (champAi && streak <= GAUNTLET_MAX) { n.set('king', champAi); n.set('streak', String(streak)); }
+  else { n.delete('king'); n.delete('streak'); }
   location.replace(`${location.pathname}?${n}`);
 }
 
@@ -610,6 +724,14 @@ function saveSeries() {
     .catch(() => { S.saved = 'failed'; toast('Could not save the series replay (is npm run serve running?)'); });
 }
 const toastEl = document.getElementById('toast');
+const soundPrompt = document.createElement('button');
+soundPrompt.id = 'sound-enable'; soundPrompt.hidden = true; soundPrompt.type = 'button'; soundPrompt.textContent = 'Enable sound';
+document.body.append(soundPrompt);
+let soundHintReady = false;
+onSoundState(({state,muted}) => { soundPrompt.hidden = !soundHintReady || muted || state === 'running' || state === 'idle'; });
+soundPrompt.addEventListener('click',()=>resumeSound(true));
+setTimeout(()=>{ soundHintReady = true; resumeSound(); },1250);
+resumeSound();
 let toastT = 0;
 function toast(t) { toastEl.textContent = t; toastEl.classList.add('show'); toastT = 4; }
 
@@ -707,17 +829,17 @@ function directorEvent(e) {
   else if (['knockdown', 'armor_break', 'shield_break'].includes(e.type)) music.heat(0.3);
   if (e.type === 'knockdown') sfx.dust();
   // impacts shake the camera: a solid hit a little, a knockdown more, the blow that ends it most of all
-  if (e.type === 'hit') kick(Math.min(0.22, 0.05 + (e.damage ?? 10) * 0.005));
+  if (e.type === 'hit') kick(Math.min(0.34, 0.08 + (e.damage ?? 10) * 0.008));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
   else if (e.type === 'knockdown') kick(0.25);
   else if (e.type === 'armor_break' || e.type === 'shield_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
   if (S.phase === 'fight') {
     if (e.type === 'hit' && (e.damage ?? 0) >= 14) { impact.stop = Math.max(impact.stop, Math.min(0.11, 0.04 + e.damage * 0.002)); post.punch(Math.min(1, e.damage / 30)); }
-    else if (e.type === 'hit') post.punch(0.15);
+    else if (e.type === 'hit') post.punch(0.2);
     else if (e.type === 'armor_break' || e.type === 'shield_break') { impact.stop = 0.12; post.punch(1); }
     else if (e.type === 'knockdown') post.punch(0.5);
-    else if (e.type === 'ko' || e.type === 'dead') { impact.stop = 0.16; impact.slow = 1.4; post.punch(1.2); post.flash(e.type === 'dead' ? 1 : 0.5); }
+    else if (e.type === 'ko' || e.type === 'dead') { impact.stop = 0.16; impact.slow = 1.4; post.calm(); }   // the final hit stays sharp (user: no blur)
   }
   // sand and dust kicked up where a body hits the ground or a heavy blow lands
   if (['knockdown', 'ko', 'dead', 'throw'].includes(e.type) || (e.type === 'hit' && (e.damage ?? 0) >= 14)) {
@@ -868,7 +990,9 @@ function updateCamera(dt, time) {
     const mine = SHOTS[dirc.shot].rider && dirc.who === c && !carded;
     v.label.visible = !mine;
     const pov = mine && (dirc.shot === 'pov' || dirc.shot === 'chest');
-    if (v.head) v.head.visible = !pov; if (v.helm) v.helm.visible = !pov;
+    if (v.head) v.head.visible = !pov;
+    // Camera visibility is subtractive: it must never resurrect broken equipment.
+    if (v.helm) v.helm.visible = !pov && !!v._helmOn && !v.helmetShattered;
     if (v.shieldGrp && mine && dirc.shot === 'pov') v.shieldGrp.visible = false;   // its own shield would fill the frame (apply() re-shows it each frame)
   }
 }
@@ -944,18 +1068,40 @@ function frameBody(t) {
   stepRagdolls(dt);
   const alpha = Math.max(0, Math.min(1, acc / DT));
   for (const c of COLORS) {
-    const p = flowPose(c, poseFor(c, alpha), replayPlan?.frozen === 1 ? 0 : dt * ragRate);
+    const simPose=poseFor(c,alpha);
+    const authored=rags[c]||rags.up[c]?simPose:blendKenshi(kenshiMotion,simPose,now_[c].snap,{seed:cur().seed,clock:cur().world.t});
+    // Commit to one body-motion source per frame. Stacking Heft's torso turn on a source clip
+    // was multiplying shoulder and elbow movement during the same swing.
+    const imported=authored?.kenshiClip?authored:heft.apply(c,simPose,now_[c].snap);
+    const p = flowPose(c, imported, replayPlan?.frozen === 1 ? 0 : dt * ragRate, simPose);
     lastPose[c] = p;
+    const snap = now_[c].snap, a = snap.action;
+    if (!rags[c] && snap.loadout.weapon === 'maul' && a?.kind === 'attack' && a.phase === 'active' &&
+        a.style === 'overhead' && a.t / a.dur > .50 && p.weapon.b[1] <= .28 && floorSlam[c] !== a.seq) {
+      floorSlam[c] = a.seq;
+      const floor = [p.weapon.b[0],.04,p.weapon.b[2]];
+      spectacle.scatter(floor,MAPDEF.floor.base,1.2,27); spectacle.shock(floor,'#d9aa78',1.25);
+      dustBurst(floor,65,4.1); sfx.groundSlam(); kick(.62,.7);
+    }
+    // Snapshot fallback covers armor loss during skipped frames or simultaneous KO.
+    if (views[c].helm && !brokenHelm[c] && (snap.armorCondition?.head ?? 1) <= .001) {
+      brokenHelm[c]=true; views[c].helmetShattered=true; debris.shatterHelmet(views[c].helm,p.joints.head);
+    }
     views[c].apply(p, now_[c].snap, clock, dt);
+    const src = (rags[c] && rags.cut?.[c]) || null, gs = gore.sync(c, src, views[c]);
+    if (gs) { const pp = src.rag.pose(); gs.pv.helmetShattered=views[c].helmetShattered; gs.pv.apply(pp, now_[c].snap, clock, dt); gore.frame(c, p, pp, replayPlan?.frozen === 1 ? 0 : dt * ragRate); }
   }
+  if (kenshiDebug) kenshiDebug.textContent = COLORS.map(c => `${c}: ${lastPose[c]?.kenshiClip ?? 'game pose'}`).join(' | ');
   if (colGrp.visible) drawColliders(COLORS.map((c) => now_[c].pose && { ...now_[c].pose, strike: WEAPONS[now_[c].snap.loadout.weapon]?.strike }));
   shots.sync(cur().world.projectiles, alpha, dt);
+  spectacle.update(cur().world.zones, replayPlan?.frozen === 1 ? 0 : dt * ragRate);
+  heft.update(dt * ragRate);
   updateSparks(dt);
   updateDust(dt * Math.max(ragRate, 0.25));
   blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
   for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
   fx.update(dt, camera);
-  debris.update(dt * ragRate);
+  debris.update(dt * ragRate, S.paused ? 0 : dt);
   arena.update(clock, dt);
   updateCamera(dt, clock);
   separateLabels();
@@ -977,4 +1123,4 @@ addEventListener('keydown', (e) => {
   else if (k === 'n') { if (['intro', 'explain', 'gear', 'versus', 'countdown', 'roundend'].includes(S.phase)) S.t = 1e6; }
 });
 
-window.__sd = { series, S, cur, D, cam, camera, views, blood, debris, kick, dirc, scene, renderer, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };
+window.__sd = { series, S, cur, D, workshopLoaded, cam, camera, views, blood, debris, gore, kick, dirc, scene, renderer, lastPose, get rags() { return rags; }, get doc() { return window.__lastDoc; } };

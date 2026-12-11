@@ -4,6 +4,9 @@
 // a beard, a snout or a tail. Inspiration only recolours cloth, helm and shield art.
 import * as THREE from 'three';
 const BLOOD_STAIN = new THREE.Color('#4a0a07');
+import { makeHand, poseHand } from './hand.js';
+import { makeBodyRig, headG, bootG } from './body-mesh.js';
+import { makeWorkshopArmor } from './workshop-armor.js';
 import { POTIONS } from '../src/sim/potions.js';
 import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS } from '../src/sim/catalog.js';
 import { shieldTexture } from './arena.js';
@@ -57,13 +60,36 @@ function lathe(r, n = 26, seg = 20) {
 }
 const torsoR = (t) => 0.84 + bump(t, 0.2, 0.25, 0.18) - bump(t, -0.15, 0.18, 0.12) + 0.05 * t;   // pelvis, waist pinch, chest, shoulder
 const plateR = (t) => torsoR(t) + bump(t, 0.22, 0.2, 0.06) + bump(t, -0.42, 0.08, 0.05);          // breastplate: fuller chest, flared lower edge
-const upperArmG = lathe((t) => 0.7 + 0.15 * (t + 0.5) + bump(t, 0.12, 0.3, 0.2));
-const foreArmG = lathe((t) => 0.58 + 0.2 * (t + 0.5) + bump(t, 0.2, 0.25, 0.14));
-const thighG = lathe((t) => 0.66 + 0.34 * (t + 0.5) + bump(t, 0.2, 0.3, 0.12));
-const calfG = lathe((t) => 0.6 + 0.12 * (t + 0.5) + bump(t, 0.12, 0.2, 0.3));
+// Offset muscle volumes around each joint instead of revolving a perfectly round tube.
+function limbForm(profile, flex) {
+  const g = lathe(profile, 28, 24), a = g.getAttribute('position');
+  for (let i = 0; i < a.count; ++i) {
+    const x = a.getX(i), t = a.getY(i), z = a.getZ(i), r = Math.hypot(x, z);
+    if (r < 1e-6) continue;
+    const front = z / r, outside = x / r, fm = bump(t, .12, .28, flex);
+    a.setXYZ(i, x * (.94 + fm * (.45 + outside * .22)), t,
+      z * (.93 + fm * (.46 + front * .36)) + fm * .09);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const upperArmG = limbForm((t) => .68 + .15 * (t + .5) + bump(t,.13,.24,.25), .24);
+const foreArmG = limbForm((t) => .48 + .24 * (t + .5) + bump(t,-.15,.21,.22), .28);
+const thighG = limbForm((t) => .66 + .27 * (t + .5) + bump(t,-.1,.30,.20), .19);
+const calfG = limbForm((t) => .50 + .23 * (t + .5) + bump(t,-.12,.22,.29), .31);
 const greaveG = lathe((t) => calfR(t) + bump(t, -0.45, 0.06, 0.04));
 function calfR(t) { return 0.6 + 0.12 * (t + 0.5) + bump(t, 0.12, 0.2, 0.3); }
-const torsoG = lathe(torsoR), plateG = lathe(plateR), beltG = lathe(() => 1, 2, 24);   // unit cylinder for the sash
+const torsoG = lathe(torsoR), plateG = (() => {
+  const g=lathe(plateR,34,36), a=g.getAttribute('position');
+  for(let i=0;i<a.count;i++){
+    const x=a.getX(i),y=a.getY(i),z=a.getZ(i), r=Math.hypot(x,z);
+    if(r<.005)continue;
+    const front=Math.max(0,z/r), edge=bump(Math.abs(x),.62,.38,1), chest=bump(y,.14,.25,1);
+    const frontRelief=front*(.11*chest+.12*chest*(1-edge)+.044*bump(y,-.30,.077,1));
+    a.setXYZ(i,x*(1-.045*chest),y-.021*front*chest,z*(.92+frontRelief));
+  }
+  g.computeVertexNormals();return g;
+})(), beltG = lathe(() => 1, 2, 24);   // unit cylinder for the sash
 // The bare torso: same lathe, turned half round so the texture's centre (u 0.5) faces forward instead of its seam.
 const bareTorsoG = lathe(torsoR, 26, 32).rotateY(Math.PI);
 
@@ -218,20 +244,32 @@ export class FighterView {
     const add = (geo, m, name) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = false; if (name) this[name] = o; this.g.add(o); return o; };
     // body
     // bare-chested: the torso is skin with muscle relief; armour, when worn, goes over it
-    add(bareTorsoG, this.mats.bellySkin, 'waist'); add(bareTorsoG, this.mats.chestSkin, 'chest'); add(cyl, this.mats.skin, 'neck'); add(sph, this.mats.skin, 'head');
+    add(bareTorsoG, this.mats.bellySkin, 'waist'); add(bareTorsoG, this.mats.chestSkin, 'chest'); add(cyl, this.mats.skin, 'neck'); add(headG, this.mats.skin, 'head');
     // the belt is a sash in the colours of the historic empire tied to the AI's flag (cosmetic only)
     const emp = identity ? empireFor(identity.flag) : null;
     add(beltG, emp ? sashMaterial(emp.sash) : this.mats.trim, 'belt');   // a sash wrapped round the waist, not a box
     add(box, this.mats.cloth, 'flapF'); add(box, this.mats.cloth, 'flapB');   // a cloth hanging fore and aft from the sash
+    const wrapMat = ['unarmed','knuckles'].includes(loadout.weapon)
+      ? weather(mat(loadout.weapon === 'knuckles' ? '#a4997f' : '#d2c1a1', { rough: .97, side: THREE.DoubleSide }))
+      : null;
     for (const s of ['L', 'R']) {
-      add(upperArmG, this.mats.skin, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); add(sph, this.mats.skin, `hand${s}`); add(sph, this.mats.skin, `shoulder${s}`);
-      add(thighG, this.mats.trouser, `thigh${s}`); add(calfG, this.mats.trouser, `shin${s}`); add(box, this.mats.boot, `foot${s}`); add(sph, this.mats.trouser, `knee${s}`);
+      add(upperArmG, this.mats.skin, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); this[`hand${s}`] = makeHand(s === 'R' ? 1 : -1, this.mats.skin, wrapMat); this.g.add(this[`hand${s}`]); add(sph, this.mats.skin, `shoulder${s}`);
+      add(thighG, this.mats.trouser, `thigh${s}`); add(calfG, this.mats.trouser, `shin${s}`); add(bootG, this.mats.boot, `foot${s}`); add(sph, this.mats.trouser, `knee${s}`);
+    }
+    if (typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== 'classic') {
+      this.bodyRig = makeBodyRig(this.mats.skin,this.mats.trouser);
+      this.g.add(this.bodyRig.group);
+      this.classicBody = [this.waist,this.chest,this.neck,...['L','R'].flatMap(s=>['uarm','farm','shoulder','thigh','shin','knee'].map(k=>this[k+s]))];
     }
     // no chest tabard: the flat plane stuck out of the torso, so the team colour and flag live on the sash and name tag
     // hair/cap when the head is bare
     this.hair = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), this.mats.hair); this.hair.castShadow = true; this.g.add(this.hair);
     this.buildHair(anc, `${name ?? side}|${loadout.weapon}|${loadout.ancestry}|${loadout.inspiration}`);
-    this.buildFace(anc); this.buildArmor(loadout, ins); this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel', loadout.element ?? 'none');
+    this.buildFace(anc); this.buildArmor(loadout, ins);
+    if (typeof location === 'undefined' || new URLSearchParams(location.search).get('armor') !== 'classic') {
+      this.workshopArmor = makeWorkshopArmor(this,{trim:weather(shiny('#ad7639',{metal:.72,rough:.25,clearcoat:.46}),true),cloth:this.mats.trim,hide:this.mats.boot});
+    }
+    this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel', loadout.element ?? 'none');
     this.buildShield(SHIELDS[loadout.shield ?? 'none'], ins, loadout.shieldMat ?? 'wood');
     // a name tag; no ring on the sand: bodies collide limb against limb, so a circle round the feet would lie
     const lab = kind === 'model' ? 'MODEL' : kind === 'fallback' ? `FALLBACK for ${fallbackFor ?? '?'}` : identity ? identity.maker : '';
@@ -242,9 +280,15 @@ export class FighterView {
 
   armorMaterial(id) {
     const L = MATERIAL_LOOK[id] ?? MATERIAL_LOOK.iron;
-    const m = id === 'leather' ? mat(L.color, { metal: L.metal, rough: L.rough, emissive: L.emissive ?? '#000000' }) : shiny(L.color, { metal: L.metal, rough: L.rough, emissive: L.emissive ?? '#000000' });
-    m.userData = { base: new THREE.Color(L.color), metal: L.metal, rough: L.rough };
-    return weather(m, id !== 'leather');
+    const color = new THREE.Color(L.color).lerp(new THREE.Color('#655f56'), id==='leather'?.07:.19);
+    const rough = Math.max(id==='leather'?.82:.30,L.rough);
+    const m = id === 'leather'
+      ? mat(color,{metal:L.metal,rough,emissive:L.emissive ?? '#000000'})
+      : shiny(color,{metal:L.metal,rough,clearcoat:.80,emissive:L.emissive ?? '#000000'});
+    weather(m, id !== 'leather');
+    if ('clearcoatRoughness' in m) m.clearcoatRoughness = .23;
+    m.userData = { base: color.clone(), metal: L.metal, rough: id==='leather' ? m.roughness : Math.min(.50,Math.max(.24,L.rough)+.08) };
+    return m;
   }
 
   // Hair and facial hair, chosen deterministically per fighter. Each part is [geometry, [x,y,z] in head space,
@@ -278,7 +322,6 @@ export class FighterView {
 
   buildFace(anc) {
     const L = anc.look, add = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; this.g.add(o); return o; };
-    this.eyes = [add(sph, this.mats.dark), add(sph, this.mats.dark)];
     this.ears = L.ears === 'none' ? [] : [add(L.ears === 'round' ? sph : cone, this.mats.skin), add(L.ears === 'round' ? sph : cone, this.mats.skin)];
     this.tusks = L.tusks ? [add(cone, this.mats.bone), add(cone, this.mats.bone)] : [];
     this.beard = L.beard ? add(cone, this.mats.hair) : null;
@@ -506,7 +549,7 @@ export class FighterView {
       gem(y, 0.036, 0.018); gem(y, -0.036, 0.018); spike([0, y + 0.1, 0], [0, 1, 0], 0.1, 0.02, B);
     };
     switch (w.look) {
-      case 'fist': mk(sph, M.skin, [0, yG, 0.03], [0.058, 0.058, 0.058]); mk(box, blade === 'steel' ? M.trim : B, [0, yG - 0.02, 0.02], [0.115, 0.03, 0.07]); break;
+      case 'fist': break;  // both wraps are worn on the independently moving hand rigs
       case 'curved': case 'falchion': {
         // a single-edged blade that sweeps back: cutlass and sabre are slim, the falchion widens toward a clipped point
         const y0 = yG + 0.16, L = tot - y0, fal = w.look === 'falchion', sab = w.id === 'sabre';
@@ -740,14 +783,24 @@ export class FighterView {
       const dn = [J.pelvis[0] - J.neck[0], J.pelvis[1] - J.neck[1], J.pelvis[2] - J.neck[2]], dl = Math.hypot(...dn) || 1;
       place(fl, top, [top[0] + dn[0] / dl * 0.24 + fwd.x * 0.03 * k, top[1] + dn[1] / dl * 0.24, top[2] + dn[2] / dl * 0.24 + fwd.z * 0.03 * k], 0.15, 0.012, fwd);
     }
+    const weapon = WEAPONS[this.loadout.weapon], armAction = snap.action?.kind;
+    const armed = weapon && !['unarmed', 'knuckles'].includes(weapon.id) && !pose.rag;
+    const shaft = armed ? pose.weapon.b.map((v, k) => v - pose.weapon.a[k]) : null;
+    const gripL = armed && !pose.flask && (weapon.hands === 2 || snap.shieldBroken) &&
+      !['grapple', 'shove', 'punch', 'shoot', 'drink'].includes(armAction) && snap.state !== 'clinch';
     for (const s of ['L', 'R']) {
       place(this[`uarm${s}`], J[`shoulder${s}`], J[`elbow${s}`], 0.06); place(this[`farm${s}`], J[`elbow${s}`], J[`hand${s}`], 0.047);
-      dot3(this[`hand${s}`], J[`hand${s}`], this.loadout.weapon === 'unarmed' ? 0.058 : 0.05); dot3(this[`shoulder${s}`], J[`shoulder${s}`], 0.07);
+      const holdsWeapon = !!shaft && (s === 'R' || gripL);
+      const open = armAction === 'grapple' || armAction === 'shove';
+      const wrapped = ['unarmed','knuckles'].includes(this.loadout.weapon);
+      const curled = pose.rag ? .32 : holdsWeapon ? .93 : open ? .22 : wrapped ? .87 : s === 'L' && (pose.flask || pose.shield) ? .82 : .66;
+      poseHand(this[`hand${s}`], J[`hand${s}`], J[`elbow${s}`], fwd, holdsWeapon ? shaft : null, curled, dt);
+      dot3(this[`shoulder${s}`], J[`shoulder${s}`], 0.07);
       place(this[`thigh${s}`], J[`hip${s}`], J[`knee${s}`], 0.085); place(this[`shin${s}`], J[`knee${s}`], J[`ankle${s}`], 0.06);
       dot3(this[`knee${s}`], J[`knee${s}`], 0.068);
       const an = J[`ankle${s}`], toe = [an[0] + fwd.x * 0.2, 0.04, an[2] + fwd.z * 0.2];
       place(this[`foot${s}`], [an[0] - fwd.x * 0.04, 0.045, an[2] - fwd.z * 0.04], toe, 0.085, 0.07, new THREE.Vector3(0, 1, 0).cross(fwd).cross(new THREE.Vector3(0, 1, 0)).multiplyScalar(-1).add(new THREE.Vector3(0.0001, 0, 0)));
-      this[`foot${s}`].scale.set(0.085, 0.24, 0.06); this[`foot${s}`].quaternion.setFromAxisAngle(Y, snap.yaw); this[`foot${s}`].quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+      this[`foot${s}`].scale.set(0.108, 0.25, 0.078); this[`foot${s}`].quaternion.setFromAxisAngle(Y, snap.yaw); this[`foot${s}`].quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
       this[`foot${s}`].position.set(an[0] + fwd.x * 0.07, Math.max(an[1], 0.04), an[2] + fwd.z * 0.07);
       if (pose.rag) {
         // limp foot: square to the shin, toes the way the body faces
@@ -759,7 +812,7 @@ export class FighterView {
     }
     // hair or helm
     // a broken helm is gone: the bare head, hair and face show again
-    const helmOn = !!this.helm && (snap.armorCondition?.head ?? 1) > 0.001;
+    const helmOn = !!this.helm && !this.helmetShattered && (snap.armorCondition?.head ?? 1) > 0.001;
     if (this.helm && helmOn !== this._helmOn) { this._helmOn = helmOn; for (const o of this.helmHides ?? []) o.visible = !helmOn; }
     const bare = !helmOn;
     const hqv = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
@@ -767,10 +820,10 @@ export class FighterView {
     placeParts(this.hairParts, bare && this.hairStyle !== 'bald'); placeParts(this.faceHairParts, !(helmOn && this.helmClosed));
     if (this.hairStyle === 'bald') { this.hair.visible = false; } else
     this.hair.visible = bare; if (bare) { this.hair.position.set(J.head[0], J.head[1] + 0.006, J.head[2]); this.hair.scale.set(0.118, 0.13, 0.126); this.hair.quaternion.copy(hq); }
+    if (this.helm) this.helm.visible = helmOn;
     if (helmOn) { this.helm.position.fromArray(J.head); this.helm.quaternion.copy(hq); this.helm.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(hq), 0.004); }
     // face + ancestry bits, in the head's local frame
     const loc = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
-    this.eyes[0].position.copy(loc(-0.042, 0.015, 0.108)); this.eyes[1].position.copy(loc(0.042, 0.015, 0.108)); this.eyes.forEach((e) => e.scale.setScalar(0.014));
     this.ears.forEach((e, i) => {
       const s = i ? 1 : -1, long = this.anc.look.ears === 'long', round = this.anc.look.ears === 'round';
       e.position.copy(loc(s * 0.112, 0.02, -0.005)); e.quaternion.copy(hq);
@@ -864,15 +917,26 @@ export class FighterView {
         this.flaskGrp.quaternion.setFromAxisAngle(_x.set(Math.cos(snap.yaw), 0, -Math.sin(snap.yaw)), -tip);
       }
     }
+    // Keep segmented pieces for the existing separated-limb finisher renderer.
+    if (this.bodyRig) {
+      this.bodyRig.group.visible = !pose.rag;
+      for (const mesh of this.classicBody) mesh.visible = !!pose.rag;
+      if (!pose.rag) this.bodyRig.apply(J, fwd, RW);
+    }
     // name tag floats above the head
     this.label.position.set(J.head[0], J.head[1] + 0.62, J.head[2]);
     // armor wear: darkens and dulls as condition falls; gone at zero
     for (const slot of ['head', 'torso', 'legs']) {
-      const m = this.armorMats[slot]; if (!m) continue;
       const c = snap.armorCondition?.[slot] ?? 1;
+      // broken armour is hidden whether or not the slot has a wear material (a helm without one used to stay
+      // visible, frozen at the spot where it broke)
+      const vis = c > 0.001 && (slot !== 'head' || !this.helmetShattered), useArt = !pose.rag && this.workshopArmor?.use(slot);
+      this.workshopArmor?.update(slot, !!(vis && useArt));
+      for (const o of this.armor[slot]) o.visible = vis && !useArt;
+      if(slot==='torso') for(const c of this.cloak??[]) c.m.visible=vis&&!useArt;
+      const m = this.armorMats[slot]; if (!m) continue;
       const b = m.userData.base; m.color.copy(b).multiplyScalar(0.35 + 0.65 * c).lerp(new THREE.Color('#5a3a22'), (1 - c) * 0.35);
       m.metalness = m.userData.metal * (0.4 + 0.6 * c); m.roughness = Math.min(1, m.userData.rough + (1 - c) * 0.45);
-      const vis = c > 0.001; for (const o of this.armor[slot]) o.visible = vis;
     }
     // blood on the body: skin and cloth darken toward dried red as the wounds add up (stain 0..1, set by main.js)
     const stain = this.stain ?? 0;
@@ -906,7 +970,12 @@ export class FighterView {
     }
   }
 
-  dispose() { this.g.removeFromParent(); }
+  armorPieces(slot) {
+    const p=this.workshopArmor?.pieces(slot);
+    return p?.length ? p : this.armor[slot]??[];
+  }
+
+  dispose() { this.bodyRig?.dispose(); this.g.removeFromParent(); }
 }
 
 export function lerpPose(p0, p1, t) {
@@ -914,6 +983,7 @@ export function lerpPose(p0, p1, t) {
   const L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const joints = {}; for (const k in p1.joints) joints[k] = L(p0.joints[k] ?? p1.joints[k], p1.joints[k]);
   const weapon = { a: L(p0.weapon.a, p1.weapon.a), b: L(p0.weapon.b, p1.weapon.b) };
+  if (p1.weapon.grip) weapon.grip = L(p0.weapon.grip ?? p1.weapon.grip, p1.weapon.grip);
   let shield = null;
   if (p1.shield) { const s0 = p0.shield ?? p1.shield; shield = { ...p1.shield, center: L(s0.center, p1.shield.center), normal: L(s0.normal, p1.shield.normal) }; }
   const flask = p1.flask ? { ...p1.flask, at: L(p0.flask?.at ?? p1.flask.at, p1.flask.at) } : null;

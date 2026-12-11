@@ -44,8 +44,10 @@ In a match: Space pauses · N skips a card · D shows colliders · L opens the l
 | `publish=0` | Don't feed the overlay |
 | `map` | Force a map (`wastes` Moonwreck Dunes, `scarlet` Bloodsky Barrens, and the rest in `web/maps.js`); the gritty maps take about half of all episodes |
 | `fx=0` | Turns off post-processing (bloom and colour grade) |
-| `music=0` | Turns off the score |
+| `music=1` | Turns on the score (off by default) |
 | `shieldBreak=0` | Keeps shields whole (on by default: shield blocks cost the shield, not stamina, and it can splinter) |
+| `kenshi=0` | Draws the game's own poses instead of the local Kenshi-inspired motion pack |
+| `motionDebug=1` | Shows which motion clip each fighter is playing |
 
 ## AI identities (src/sim/roster.js, data/picks.json)
 
@@ -119,7 +121,7 @@ A style is how the fight engine pilots a fighter: temperament (aggression, cauti
 
 Recorded takes in `web/sfx/` play where they exist: kicks, weapon hits, shield blocks, parries and shield breaks (`kick1.ogg`, `hit2.ogg` and so on). That folder is local only and gitignored, so a fresh clone falls back to sounds synthesized in the browser with WebAudio. Everything else is always synthesized: clangs on metal, swing whooshes, shots, knockdowns and the KO. Browsers only start audio after the first click or key press. M mutes.
 
-The score is original and generated live in WebAudio, with no recordings: a detuned low drone, a slow minor choir pad and wind under everything. In a fight, war drums and a bowed string ostinato come in and thicken as blows land (`music.heat`). The killing blow hits one huge drum, then the drums drop out for a breath. Heavy hits add a sub-bass thump under the recorded strike.
+The score is off by default (`music=1` turns it on). It is original and generated live in WebAudio, with no recordings: a detuned low drone, a slow minor choir pad and wind under everything. In a fight, war drums and a bowed string ostinato come in and thicken as blows land (`music.heat`). The killing blow hits one huge drum, then the drums drop out for a breath. Heavy hits add a sub-bass thump under the recorded strike.
 
 `web/gallery.html` is a dev page that lines up every weapon model (`?only=sword,axe`, `ang=`, `element=`, `spin=0`).
 
@@ -136,6 +138,23 @@ The public site is at https://buddyboy2007.github.io/steel-duel/ (GitHub Pages, 
 - **No overlap with the fighter's own shield:** a weapon in guard is never drawn through its owner's shield, in any stance.
 - **Name tags:** the two floating name tags slide apart sideways when the fighters stand close, so they never cover each other.
 - **No overlap with the opponent:** a weapon that is not mid-swing turns aside, or draws in at body contact, instead of passing through the opponent's weapon, shield or body. This is part of the deterministic sim (`f.deflect`), so replays match.
+
+## Animation (view only: the sim and replay hashes never see it)
+
+Each frame's pose goes through a chain of view-only layers before it is drawn:
+
+1. **Motion clips (`web/kenshi-motion.js`):** where a local motion pack is installed, stances, swings, dodges and blocks play retargeted clips chosen per weapon family. The pack lives in `assets/packs/kenshi-local/`, is built from the user's own install with `tools/export-kenshi-poses.mjs`, and is never committed. Without it the game uses its own poses.
+2. **Heft (`web/heft.js`):** per-weapon-family windups and follow-through, guard drift, and stagger recoil. A shield rides the shoulder and turns with the trunk.
+3. **Flow (`web/flow.js`):** every joint follows its target through a critically damped spring, so motion carries through a change of action instead of snapping. The hips lead and the chest, neck and head trail slightly behind. Elbows roll to a new side instead of flipping, arms ease into full extension, and idle fighters breathe and shift their weight over planted feet. Bone lengths always come from the game's own pose, so a retargeted clip can never stretch a limb. Weapons ride the smoothed hand, a two-handed grip stays on the grip, and a shield stays strapped to the forearm.
+
+The pace and timing of the motion were tuned against recordings of AI-vs-AI fights from other games and against Kenshi and Skyrim combat-animation mods. These were references only: no assets from them are in this repository.
+
+## Finishers and highlights
+
+- **Finishers (`web/gore.js`):** an armed killing blow severs at the zone it lands on (head, waist, an arm or a leg). Unarmed kills leave the body whole.
+- **Highlight reel:** after a round, three highlights replay (a shield shattering, armour giving way, a big hit), then the finishing blow. The final hit plays without motion blur.
+- **Knockdowns are rare:** a heavy hit knocks a fighter down only 1 time in 40 (`KNOCKDOWN_ODDS` in `src/sim/world.js`); otherwise it is a stagger.
+- **Built-in AIs never pick leather.** When Grok picks its own gear it is the boss tank: a full netherite set and a netherite maul, whatever the gear budget. Scenarios that force a loadout, such as the default hatchet-and-shield vs polearm test, still override this.
 
 ## Defeat ragdoll (web/ragdoll.js)
 

@@ -193,6 +193,8 @@ function makeFighter(id, loadout, rules, pos, yaw) {
   };
 }
 
+const KNOCKDOWN_ODDS = 40;
+
 export function fighterView(f) {
   return {
     id: f.id, loadout: rulesLoadout(f.loadout), profile: f.rawProfile, stamina: f.stamina, staminaMax: f.profile.staminaMax,
@@ -347,6 +349,7 @@ export class World {
     f.shotKind = kind === 'shoot' ? (req.magic ? req.spell ?? f.spells[0] : f.loadout.ranged) : null;
     if (kind === 'shoot' && req.magic) f.spellReadyAt = this.t + SPELL.gap;
     let [windup, active, recovery] = this.timings(f, kind, weapon, req.style, d);
+    if (this.options.impactBalance && weapon.id === 'maul' && (kind === 'attack' || kind === 'counter')) { windup *= 1.10; recovery *= 1.12; }
     if (opening) { windup *= 0.6; if (kind === 'drink') { active *= 0.6; recovery *= 0.6; } }
     const a = {
       kind, phase: 'windup', t: 0, dur: windup, durs: { windup, active, recovery },
@@ -542,6 +545,7 @@ export class World {
   zoneHurt(z, f, dmg, why, at) {
     if (f.state === 'dead' || this.over || dmg <= 0) return false;
     if (this.invulnerable(f)) return false;   // rolled through it
+    if (this.options.impactBalance) dmg *= (this.options.impactBalance >= 2 ? { storm: 1.75, eruption: 1.90, wave: 1.68 } : { storm: 1.25, eruption: 1.55, wave: 1.45 })[z.kind] ?? 1;
     if (isMMA(f.loadout) && z.owner !== f.id) dmg *= MMA.spellMul;
     dmg *= 1 - Math.min(0.8, f.rawProfile?._resist ?? 0);   // netherite turns magic aside
     f.vitality = Math.max(0, f.vitality - dmg);
@@ -589,9 +593,10 @@ export class World {
           if (f.state === 'dead' || flat(f) > z.r) continue;
           f.chillUntil = Math.max(f.chillUntil ?? -1, round(this.t + 0.6, 1e6));
           if (!this.invulnerable(f)) {
-            f.vitality = Math.max(0, f.vitality - A.perSec * DT);
+            const damage = A.perSec * DT * (this.options.impactBalance >= 2 ? 1.75 : this.options.impactBalance ? 1.45 : 1);
+            f.vitality = Math.max(0, f.vitality - damage);
             const att = this.fighters.find((x) => x.id === z.owner);
-            if (att !== f) att.stats.damageDealt += A.perSec * DT;
+            if (att !== f) att.stats.damageDealt += damage;
             if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'blizzard' }, `${f.id} freezes in the blizzard`); this.finish(this.other(f).id, 'ko'); }
           }
         }
@@ -780,6 +785,9 @@ export class World {
 
   knockDown(f, why) {
     if (f.state === 'dead') return;
+    // knockdowns are very rare (user spec): a throw always floors, anything else only 1 time in KNOCKDOWN_ODDS;
+    // the rest of the time the fighter keeps their feet and reels instead
+    if (why !== 'thrown' && this.rng.next() * KNOCKDOWN_ODDS >= 1) { this.enterStagger(f, 0.7, `${why}, kept their feet`); return; }
     if (f.clinch) this.endClinch(this.other(f), f, false);
     f.state = 'down'; f.action = null; f.stateT = DOWN_TIME;
     f.stats.knockdowns++;
@@ -884,7 +892,23 @@ export class World {
       weapon: null, style: null, zone: null, damageType: 'none', speed: 0, blockedBy: 'none', parry: false, counter: false,
       ...extra,
     };
-    const raw = this.rules.resolveImpact(im);
+    let tweak = null;
+    if (this.options.impactBalance && im.zone && im.blockedBy === 'none') {
+      if (kind === 'projectile') {
+        const p = im.projectile;
+        const k = ({ fireball: 1.65, iceball: 1.35, hail: 1.4, holy: 1.55, meteor: 1.8, aero: 1.15, bio: 1.15, drain: 1.3 })[p?.id];
+        if (k) tweak = { ...im, projectile: { ...p, dmg: Object.fromEntries(Object.entries(p.dmg).map(([d, v]) => [d,v*k*(this.options.impactBalance >= 2 && ['fireball','holy','meteor'].includes(p.id) ? 1.12 : 1)])) } };
+      } else if (kind === 'weapon' && att.loadout.weapon === 'maul' && im.damageType === 'blunt' && !im.haft && !im.cramped) {
+        // Scale damage and armor wear together. Blocks still use the existing shield rules.
+        const out = sanitizeOutcome(this.rules.resolveImpact(im));
+        out.vitalityDamage *= 1.16;
+        out.knockback *= 1.20;
+        for (const k in out.armorWear ?? {}) out.armorWear[k] *= 1.16;
+        if (before) before(sanitizeOutcome(out));
+        return { im, o: this.applyOutcome(att, def, im, out) };
+      }
+    }
+    const raw = this.rules.resolveImpact(tweak ?? im);
     if (before) before(sanitizeOutcome(raw));
     const o = this.applyOutcome(att, def, im, raw);
     return { im, o };

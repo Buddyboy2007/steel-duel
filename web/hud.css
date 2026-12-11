@@ -106,7 +106,9 @@
 
 .banner { position: absolute; left: var(--side); right: var(--side); top: 38%; text-align: center; font: 700 6rem/1 var(--serif); letter-spacing: .06em; text-shadow: 0 .3rem 1.4rem #000, 0 0 .2rem #000; opacity: 0; transform: scale(1.3); transition: opacity .18s, transform .25s; }
 .banner.show { opacity: 1; transform: none; }
-.breakdown { position: absolute; left: calc(var(--side) + 2rem); right: calc(var(--side) + 2rem); bottom: calc(var(--bot) + 1.2rem); padding: .9rem 1.2rem; background: rgba(16,12,9,.92); border: 1px solid var(--brass); border-left: .4rem solid var(--brass); display: none; }
+.breakdown { position: absolute; left: calc(var(--side) + 1rem); right: calc(var(--side) + 1rem); bottom: .25rem; padding: 0; background: none; border: 0; text-align: center; text-shadow: 0 .1rem .35rem #000, 0 .1rem .75rem #000; pointer-events: none; display: none; }
+.hud-root.replay-notes .botbar { visibility: hidden; }
+.hud-root .breakdown .bd-text { font-size: .88rem; margin-top: .05rem; }
 .breakdown.show { display: block; animation: rise .3s ease both; }
 .bd-title { font: 700 .76rem/1.2 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--brass); }
 .bd-text { font-size: 1.15rem; line-height: 1.35; margin-top: .3rem; }
@@ -116,7 +118,15 @@
 .card-layer { position: absolute; inset: 0; }
 .card { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; animation: fadein .45s ease both; }
 .card.intro, .card.explain, .card.gear { inset: 0; background: radial-gradient(ellipse at 50% 40%, rgba(40,30,22,.97), rgba(10,8,6,.99)); }
-.card.versus, .card.winner { left: var(--side); right: var(--side); top: var(--top); bottom: var(--bot); background: rgba(10,8,6,.72); }
+.card.versus { left: var(--side); right: var(--side); top: var(--top); bottom: var(--bot); background: rgba(10,8,6,.72); }
+.card.winner { left: var(--side); right: var(--side); bottom: .25rem; top: auto; background: none; pointer-events: none; text-shadow: 0 .1rem .4rem #000, 0 .1rem .8rem #000; }
+.hud-root.result-notes .botbar { visibility: hidden; }
+.card.winner h1 { font-size: 1.45rem; }
+.card.winner .kicker { font-size: .64rem; margin: 0; }
+.card.winner .subtitle { font-size: .8rem; margin: 0; }
+.card.winner .wtable { display: none; }
+.card.winner .result-rounds { font: .58rem var(--mono); color: var(--ink); }
+.banner.round-result { top: calc(var(--top) + .75rem); font-size: 1.5rem; }
 .hud-root.no-cards .card-layer { display: none; }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 .kicker { font: 700 .95rem/1 var(--mono); letter-spacing: .32em; text-transform: uppercase; color: var(--brass); margin-bottom: 1rem; }

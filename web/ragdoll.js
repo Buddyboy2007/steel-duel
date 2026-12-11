@@ -136,6 +136,26 @@ export class Ragdoll {
     this.asleep = false; this.still = 0;
   }
 
+  // A severing finisher (view only). The viewer runs two copies of the same ragdoll, one for the body and one for the
+  // piece cut away. In each, the joints on the far side of the cut become ghosts: near-weightless, no gravity,
+  // no floor, and held rigid to the cut, so the stub's mesh keeps its shape. They are never drawn; the view
+  // clips at the cut. throwPiece: { dir:[x,z], power } sends this copy's real joints flying.
+  sever(ghosts, throwPiece = null) {
+    this.ghost = new Set(ghosts);
+    for (const k of this.ghost) { this.inv[k] = (this.inv[k] ?? 1) * 40; this.rad[k] = 0; }
+    this.rest = this.rest.map(([a, b, k, r]) => [a, b, this.ghost.has(a) || this.ghost.has(b) ? 1 : k, r]);
+    this.apart = this.apart.filter(([a, b]) => !this.ghost.has(a) && !this.ghost.has(b));
+    if (this.ghost.has('handR')) this.grip = null;
+    if (throwPiece) {
+      const d = norm([throwPiece.dir[0], 0, throwPiece.dir[1]]), side = [-d[2], 0, d[0]], pw = throwPiece.power;
+      for (const j of JOINTS) if (!this.ghost.has(j)) {
+        const sp = (JOINTS.indexOf(j) % 3 - 1) * 0.35;   // a little spread so the piece tumbles
+        this.o[j] = addS(addS(addS(this.o[j], d, -pw * H), [0, 1, 0], -(throwPiece.up ?? 2.6) * H), side, -sp * pw * H);
+      }
+    }
+    this.asleep = false; this.still = 0;
+  }
+
   // Advance by sim seconds (scaled by play speed; 0 while paused or frozen). obstacles: [{ x, z, r, top }].
   // anchor { x, z }: where the sim says the fighter lies; a knocked-down body drifts back toward it so getting up starts close.
   advance(dt, obstacles = [], anchor = null) {
@@ -156,7 +176,7 @@ export class Ragdoll {
       const p = P[k], o = O[k];
       const v = [(p[0] - o[0]) * DAMP, (p[1] - o[1]) * DAMP, (p[2] - o[2]) * DAMP];
       moved = Math.max(moved, len(v));
-      O[k] = p; P[k] = [p[0] + v[0], p[1] + v[1] + G * H * H, p[2] + v[2]];
+      O[k] = p; P[k] = [p[0] + v[0], p[1] + v[1] + (this.ghost?.has(k) ? 0 : G * H * H), p[2] + v[2]];
     }
     if (this.anchor && this.t > 0.4) { const pv = P.pelvis; pv[0] += (this.anchor.x - pv[0]) * 0.006; pv[2] += (this.anchor.z - pv[2]) * 0.006; }
     for (let it = 0; it < ITER; it++) {
@@ -165,7 +185,7 @@ export class Ragdoll {
       this.link('wa', 'wb', this.wLen, 1, false);
       if (this.grip != null) this.hold();
       this.knees();
-      for (const k of ids) this.bounds(k, obstacles);
+      for (const k of ids) if (!this.ghost?.has(k)) this.bounds(k, obstacles);
     }
     // sand friction: whatever touches the ground loses most of its slide
     for (const k of ids) {

@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steel Duel | Kenshi motion library</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;color:#f4e8cf;background:#14110e}body{margin:2rem auto;max-width:1024px;padding:0 1rem}h1{margin-bottom:.3rem}p{color:#cbbea5}section{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}button,select{background:#28201a;color:inherit;border:1px solid #997b53;border-radius:.3rem;padding:.45rem;max-width:100%}button{cursor:pointer}canvas{margin-top:1rem;width:100%;aspect-ratio:16/9;background:#201913;border:1px solid #725738}output{display:block;margin:.55rem 0;color:#e8c988}a{color:#e8c988}label{display:flex;gap:.4rem;align-items:center}
+</style>
+<h1>Kenshi motion library</h1>
+<p>Local Studio preview. Scrub the source motion or compare render poses in <a href="/web/index.html?auto=1&amp;practice=0&amp;motionDebug=1">Auto Battles with clip labels</a>. Library-only clips don't change combat rules.</p>
+<section><label>Mod <select id="src"><option value="">All mods</option><option value="standard">More Combat Animation</option><option value="extended">Extended Edition</option><option value="great">Great Animations Mod</option></select></label>
+<label>Clip <select id="clip" aria-label="Clip"></select></label><button id="play" type="button">Pause</button>
+<label>View <input id="angle" type="range" min="-180" max="180" value="-25"></label>
+<label>Time <input id="scrub" type="range" min="0" max="1000" value="0"></label></section>
+<output id="info">Loading local motion pack…</output><canvas id="view" width="960" height="540" aria-label="Source skeleton playback"></canvas>
+<script type="module" src="./motion-library.js"></script></html>

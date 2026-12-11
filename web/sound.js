@@ -2,29 +2,72 @@
 // Every effect is a short noise burst or a decaying tone, shaped by a gain envelope. The context only
 // starts after the first click or key press (browsers block audio before a user gesture). M toggles mute.
 // the wider spellbook borrows the nearest of the three spell voices
-const SPELL_SOUND = { hail: 'iceball', meteor: 'fireball', holy: 'lightning', quake: 'fireball', drain: 'iceball', bio: 'fireball', aero: 'iceball' };
-let ctx = null, master = null, muted = false, noiseBuf = null;
+const SPELL_SOUND = { hail: 'iceball', meteor: 'fireball', holy: 'lightning', quake: 'fireball', drain: 'iceball', bio: 'fireball', aero: 'iceball', blizzard: 'iceball', eruption: 'fireball', mend: 'holy' };
+const gainOn = .66, KEY = 'steel-duel-muted';
+let ctx = null, master = null, meter = null, muted = false, noiseBuf = null, resuming = null;
+const listeners = new Set();
+try { muted = sessionStorage.getItem(KEY) === '1'; } catch {}
+function report() { for (const fn of listeners) fn(audioStatus()); }
 
 function ensure() {
-  if (ctx) return ctx;
+  if (ctx && ctx.state !== 'closed') return ctx;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   ctx = new AC();
-  master = ctx.createGain(); master.gain.value = 0.55; master.connect(ctx.destination);
-  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
+  master = ctx.createGain(); master.gain.value = muted ? 0 : gainOn;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -15; limiter.knee.value = 12; limiter.ratio.value = 5; limiter.attack.value = .004; limiter.release.value = .22;
+  meter = ctx.createAnalyser(); meter.fftSize = 512;
+  master.connect(limiter); limiter.connect(meter); meter.connect(ctx.destination);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * .5, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  ctx.addEventListener('statechange', report);
   return ctx;
 }
-const unlock = () => { ensure(); if (ctx?.state === 'suspended') ctx.resume(); };
-addEventListener('pointerdown', unlock, { once: false });
-addEventListener('keydown', (e) => { unlock(); if (e.key === 'm' || e.key === 'M') toggleMute(); });
+export const audioStatus = () => ({ state: ctx?.state ?? 'idle', muted });
+export function soundLevel() {
+  if (!meter || ctx?.state !== 'running') return 0;
+  const v = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(v);
+  return Math.sqrt(v.reduce((a,b)=>a+b*b,0)/v.length);
+}
+export function onSoundState(fn) { listeners.add(fn); fn(audioStatus()); return () => listeners.delete(fn); }
+export function resumeSound(fromGesture = false) {
+  const audio = ensure();
+  if(!audio || muted) { report(); return; }
+  loadSamples();
+  if (audio.state === 'running') { report(); return; }
+  if (!resuming || fromGesture) {
+    const attempt = audio.resume();
+    resuming = attempt;
+    void attempt.catch(() => {}).finally(() => { if (resuming === attempt) resuming = null; report(); });
+  }
+  report();
+}
+const wake = (e) => { if (e?.isTrusted !== false) resumeSound(true); };
+addEventListener('pointerdown',wake);
+addEventListener('keydown',(e)=>{ if ((e.key === 'm'||e.key === 'M') && !e.repeat) toggleMute(); else wake(e); });
+addEventListener('pageshow',()=>resumeSound());
+addEventListener('focus',()=>resumeSound());
+document.addEventListener('visibilitychange',()=>{ if (!document.hidden) resumeSound(); });
 
-export const isMuted = () => muted;
-export function toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.55; return muted; }
+export const isMuted=()=>muted;
+export function toggleMute() {
+  muted=!muted;
+  try { sessionStorage.setItem(KEY,muted?'1':'0'); } catch {}
+  if (master) master.gain.value=muted?0:gainOn;
+  if (!muted) resumeSound(true); else report();
+  return muted;
+}
+function ready(){
+  const a=ensure();
+  if(!a||muted)return false;
+  if(a.state==='running')return true;
+  resumeSound();return false;
+}
 
 // noise burst through a band-pass filter: the body of a strike, a clang, a scrape
 function burst({ dur = 0.12, freq = 1200, q = 1, vol = 0.5, attack = 0.002, sweep = 0 } = {}) {
-  if (!ensure() || muted) return;
+  if (!ready()) return;
   const t = ctx.currentTime;
   const src = ctx.createBufferSource(); src.buffer = noiseBuf;
   const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q;
@@ -37,7 +80,7 @@ function burst({ dur = 0.12, freq = 1200, q = 1, vol = 0.5, attack = 0.002, swee
 }
 // a tone that falls in pitch: a thud, a low hit, a gong
 function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) {
-  if (!ensure() || muted) return;
+  if (!ready()) return;
   const t = ctx.currentTime;
   const o = ctx.createOscillator(); o.type = type;
   o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
@@ -49,7 +92,7 @@ function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) 
 // at random with a small pitch spread so repeats do not sound canned. If a file is missing (the public site), the
 // synthesized effect below plays instead.
 const SAMPLES = { kick: 3, hit: 3, block: 2, parry: 1, break: 1, mmapunch: 3, mmaheavy: 3, shot: 10 };
-const SPELLS = ['fireball', 'iceball', 'lightning', 'hail', 'aero', 'bio', 'quake', 'holy', 'meteor', 'drain'];
+const SPELLS = ['fireball', 'iceball', 'lightning', 'hail', 'aero', 'bio', 'quake', 'holy', 'meteor', 'drain', 'blizzard', 'eruption', 'mend'];
 const buffers = {};
 let loading = false;
 function loadSamples() {
@@ -69,7 +112,7 @@ function loadSamples() {
   }
 }
 function sample(name, vol = 0.9, spread = 0.06) {
-  if (!ensure() || muted) return true;
+  if (!ready()) return true;
   loadSamples();
   const takes = buffers[name];
   if (!takes?.length) return false;
@@ -79,7 +122,7 @@ function sample(name, vol = 0.9, spread = 0.06) {
   src.connect(g); g.connect(master); src.start();
   return true;
 }
-addEventListener('pointerdown', () => { ensure(); loadSamples(); }, { once: true });
+
 
 // the effects the match actually makes
 export const sfx = {
@@ -104,6 +147,19 @@ export const sfx = {
     const k = Math.min(1.6, 0.6 + (damage || 10) / 20);
     burst({ dur: 0.1, freq: 900 * k, q: 1.2, vol: 0.5 });
     tone({ f0: 160 / k, f1: 55, dur: 0.18, vol: 0.25 });
+  },
+  thunder() {
+    // Bright crack up front, bass tail underneath, both through the same limiter as the recorded takes.
+    burst({dur:.24,freq:2300,q:.56,vol:.48,sweep:.16});
+    tone({f0:105,f1:32,dur:.72,vol:.36});
+    burst({dur:.84,freq:155,q:.62,vol:.22,sweep:.45,attack:.04});
+  },
+  groundSlam(power = 1) {
+    const k = Math.min(1, Math.max(.2, power));
+    tone({ f0: 88, f1: 32, dur: .55, vol: .44 * k });
+    tone({ f0: 145, f1: 48, dur: .24, vol: .17 * k, type: 'triangle' });
+    burst({ dur:.45, freq:220, q:.8, vol:.23*k, sweep:.35 });
+    burst({ dur:.48, freq:1500, q:1.2, vol:.14*k, sweep:.42, attack:.04 });
   },
   // steel on steel: a bright ring
   clang(vol = 0.35) { burst({ dur: 0.35, freq: 2600, q: 6, vol, sweep: 0.7 }); tone({ f0: 900, f1: 700, dur: 0.3, vol: 0.12, type: 'triangle' }); },
@@ -150,8 +206,8 @@ export const sfx = {
 // The score: original, generated live in WebAudio, no recordings. A low detuned drone and a slow minor choir pad
 // hold the mood; war drums and a driving string ostinato come in as a fight heats up; wind blows under all of it.
 // music.mode(m): 'calm' (cards, replays), 'build' (versus, countdown), 'fight', 'finale' (the winner), 'off'.
-// music.heat(k): push the fight's intensity up (each landed blow); it cools by itself. ?music=0 silences it.
-const MUSIC_OFF = new URLSearchParams(location.search).get('music') === '0';
+// music.heat(k): push the fight's intensity up (each landed blow); it cools by itself. Off by default; ?music=1 turns it on.
+const MUSIC_OFF = new URLSearchParams(location.search).get('music') !== '1';   // off unless asked for
 let mus = null;
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 // D minor, with the flat second for a darker edge; chord roots move i - VI - iv - V

@@ -1,6 +1,7 @@
 // The arena: dusty sand, then either the coliseum's stone tiers and crowd or an open map's own edge; torches, banners. All textures are
 // painted procedurally on canvases, so there are no external assets and nothing licensed to track.
 import * as THREE from 'three';
+import { mergeGeometries as mergeGeos } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAPS } from './maps.js';
 import { drawFlag } from '../src/sim/flags.js';
 import { INSPIRATIONS } from '../src/sim/catalog.js';
@@ -57,6 +58,21 @@ function sandTexture(F = MAPS.coliseum.floor) {
       for (let i = 0; i < 260; i++) { const y = r() * h, x = r() * w, L = 40 + r() * 160; g.strokeStyle = `rgba(${r() < 0.6 ? F.rake[0] : F.rake[1]},${0.06 + r() * 0.1})`; g.lineWidth = 1 + r() * 2; g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + L * 0.3, y - 6, x + L * 0.7, y + 6, x + L, y + (r() - 0.5) * 8); g.stroke(); }
       for (let i = 0; i < 5000; i++) { g.fillStyle = `rgba(20,8,4,${0.1 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
       for (let i = 0; i < 14; i++) { const x = r() * w, y = r() * h, gr = g.createRadialGradient(x, y, 0, x, y, 20 + r() * 50); gr.addColorStop(0, 'rgba(60,10,6,0.28)'); gr.addColorStop(1, 'rgba(60,10,6,0)'); g.fillStyle = gr; g.fillRect(x - 80, y - 80, 160, 160); }
+    }
+    if (F.flags) {    // cracked flagstones: uneven slabs in rows, dark joints with gold grass and moss creeping out of them
+      const rowH = 72;
+      for (let y = 0; y < h; y += rowH) {
+        let x = -r() * 60;
+        while (x < w) {
+          const sw = 70 + r() * 90, l = 33 + r() * 9;
+          g.fillStyle = `hsl(${36 + r() * 16},${4 + r() * 8}%,${l}%)`; g.fillRect(x + 3, y + 3, sw - 6, rowH - 6);
+          for (let k = 0; k < 60; k++) { g.fillStyle = `rgba(${r() < 0.5 ? '20,18,14' : '235,228,210'},${r() * 0.12})`; g.fillRect(x + r() * sw, y + r() * rowH, 2 + r() * 10, 1 + r() * 4); }
+          if (r() < 0.35) { g.strokeStyle = 'rgba(22,20,16,0.6)'; g.lineWidth = 1.5; g.beginPath(); let cx = x + r() * sw, cy = y + 4; g.moveTo(cx, cy); for (let k = 0; k < 5; k++) { cx += (r() - 0.5) * 30; cy += rowH / 5; g.lineTo(cx, cy); } g.stroke(); }
+          if (r() < 0.25) { g.fillStyle = `rgba(${r() < 0.5 ? '70,80,40' : '120,96,40'},0.3)`; g.beginPath(); g.ellipse(x + r() * sw, y + r() * rowH, 6 + r() * 20, 4 + r() * 10, r() * TAU, 0, TAU); g.fill(); }
+          x += sw;
+        }
+      }
+      for (let i = 0; i < 2600; i++) { const y = Math.round(r() * h / rowH) * rowH + (r() - 0.5) * 6, x = r() * w; g.strokeStyle = r() < 0.5 ? 'rgba(196,160,64,0.55)' : 'rgba(110,104,52,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 6, y - 4 - r() * 8); g.stroke(); }
     }
     if (F.pebbles) {  // mountain gravel
       for (let i = 0; i < 1600; i++) { const l = 20 + r() * 45; g.fillStyle = `hsla(30,${3 + r() * 6}%,${l}%,0.7)`; g.beginPath(); g.ellipse(r() * w, r() * h, 1.5 + r() * 3.5, 1 + r() * 2.5, r() * TAU, 0, TAU); g.fill(); }
@@ -272,12 +288,12 @@ function buildWastes(arena, scene, M, radius, rnd) {
   for (let i = 0; i < v.count; i++) {
     const x = v.getX(i), z = v.getZ(i), d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14));
     const dune = Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35;
-    v.setY(i, -0.02 + k * k * (dune * 0.7 + 0.9 + d * 0.012));
+    v.setY(i, -0.02 + k * k * (dune * 0.7 * (M.flat ?? 1) + 0.9 + d * 0.012));
   }
   g.computeVertexNormals();
-  const dunes = put(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sandTex, color: '#e8c8b0', roughness: 1 })), 0, 0, 0, false);
+  const dunes = put(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sandTex, color: M.floor.tint ?? '#e8c8b0', roughness: 1 })), 0, 0, 0, false);
   dunes.name = 'dunes';
-  const groundAt = (x, z) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14)); return -0.02 + k * k * ((Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35) * 0.7 + 0.9 + d * 0.012); };
+  const groundAt = (x, z) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14)); return -0.02 + k * k * ((Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35) * 0.7 * (M.flat ?? 1) + 0.9 + d * 0.012); };
 
   const iron = new THREE.MeshStandardMaterial({ color: '#4a4440', roughness: 0.55, metalness: 0.75 });
   const rust = new THREE.MeshStandardMaterial({ color: '#5a3020', roughness: 0.85, metalness: 0.35 });
@@ -353,8 +369,65 @@ function buildWastes(arena, scene, M, radius, rnd) {
       const geo = new THREE.CylinderGeometry(h * P.w * 0.45, h * P.w, h, 7, 6); const gv = geo.attributes.position;
       for (let k = 0; k < gv.count; k++) { const kk = 0.75 + prng() * 0.5; gv.setX(k, gv.getX(k) * kk); gv.setZ(k, gv.getZ(k) * kk); }
       geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, cm); m.position.set(Math.cos(a) * rr, h / 2 - 2, Math.sin(a) * rr); m.rotation.set((prng() - 0.5) * 0.15, prng() * TAU, (prng() - 0.5) * 0.15); arena.add(m);
+      const m = new THREE.Mesh(geo, cm); m.position.set(Math.cos(a) * rr, h / 2 - 2, Math.sin(a) * rr); m.rotation.set((prng() - 0.5) * 0.15, P.tilt ? -a : prng() * TAU, P.tilt ? P.tilt * (0.7 + prng() * 0.6) : (prng() - 0.5) * 0.15); arena.add(m);
     }
+  }
+
+  // the ruined causeway: golden grass in clumps, autumn trees, broken columns and fallen blocks
+  if (M.grass) {
+    const blade = new THREE.ConeGeometry(0.025, 1, 3, 1, true); blade.translate(0, 0.5, 0);
+    const parts = []; for (let k = 0; k < 7; k++) { const b = blade.clone(); b.scale(1, 0.6 + (k % 3) * 0.25, 1); b.rotateZ((k / 7 - 0.5) * 0.9); b.rotateY(k * 2.4); b.translate((k % 3 - 1) * 0.05, 0, ((k * 5) % 3 - 1) * 0.05); parts.push(b); }
+    const tuftGeo = mergeGeos(parts);
+    const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side: THREE.DoubleSide }), M.grass);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < M.grass; i++) {
+      const a = rnd() * TAU, rr = i < 160 ? radius * (0.55 + rnd() * 0.5) : radius + 0.4 + Math.pow(rnd(), 1.3) * 40, x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      const big = rr > radius ? 0.35 + rnd() * 0.5 : 0.12 + rnd() * 0.12;
+      ps.set(x, groundAt(x, z) - 0.02, z); q.setFromAxisAngle(up, rnd() * TAU); sc.set(big * 1.6, big, big * 1.6);
+      m4.compose(ps, q, sc); tufts.setMatrixAt(i, m4);
+      col.setHSL(0.1 + rnd() * 0.04, 0.6 + rnd() * 0.25, 0.22 + rnd() * 0.14); tufts.setColorAt(i, col);
+    }
+    tufts.receiveShadow = true; arena.add(tufts);
+  }
+  if (M.trees) {
+    const bark = new THREE.MeshStandardMaterial({ color: '#3a3026', roughness: 1 });
+    const leaves = [new THREE.MeshStandardMaterial({ color: '#d87a1e', roughness: 0.9, flatShading: true }), new THREE.MeshStandardMaterial({ color: '#e8a030', roughness: 0.9, flatShading: true }), new THREE.MeshStandardMaterial({ color: '#b85a1a', roughness: 0.9, flatShading: true })];
+    for (let i = 0; i < M.trees; i++) {
+      const a = rnd() * TAU, rr = 15 + rnd() * 32, x = Math.cos(a) * rr, z = Math.sin(a) * rr, t = new THREE.Group(), H = 2.4 + rnd() * 1.6;
+      t.position.set(x, groundAt(x, z) - 0.1, z); arena.add(t);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.25, H, 6), bark); trunk.position.y = H / 2; trunk.rotation.z = (rnd() - 0.5) * 0.25; trunk.castShadow = true; t.add(trunk);
+      const L = leaves[i % 3];
+      for (let k = 0; k < 11; k++) { const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7 + rnd() * 0.7, 1), L); b.position.set((rnd() - 0.5) * 2.6, H - 0.6 + rnd() * 1.8, (rnd() - 0.5) * 2.6); b.scale.y = 0.75; b.castShadow = true; t.add(b); }
+    }
+  }
+  if (M.pillars) {
+    const ptex = stoneTexture('#8a857a', [64, 40], [40, 6, 44]); ptex.wrapS = ptex.wrapT = THREE.RepeatWrapping; ptex.repeat.set(2, 3);
+    const pm = new THREE.MeshStandardMaterial({ map: ptex, color: '#d8d2c4', roughness: 0.95 });
+    for (let i = 0; i < M.pillars; i++) {
+      const a = (i / M.pillars) * TAU + rnd() * 0.6, rr = i === 0 ? radius + 4.5 : 11 + rnd() * 22, x = Math.cos(a) * rr, z = Math.sin(a) * rr, y = groundAt(x, z);
+      const whole = i < 2 || rnd() < 0.35, H = whole ? 8 + rnd() * 3 : 1.5 + rnd() * 3.5, p = new THREE.Group(); p.position.set(x, y, z); p.rotation.y = rnd() * TAU; arena.add(p);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.5), pm); base.position.y = 0.2; p.add(base);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, H, 16), pm); shaft.position.y = 0.45 + H / 2; p.add(shaft);
+      for (const r2 of [0.8, 0.35]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 6, 16), pm); ring.rotation.x = Math.PI / 2; ring.position.y = 0.45 + H * r2; p.add(ring); }
+      if (whole) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.45, 1.3), pm); cap.position.y = 0.45 + H + 0.22; p.add(cap);
+        const fig = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 1.4, 7), pm); fig.position.y = 0.45 + H + 1.1; p.add(fig);   // a weathered statue, worn faceless
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), pm); head.position.y = 0.45 + H + 1.95; p.add(head);
+      } else {
+        const chunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.2, 16), pm); chunk.position.set(1.4, 0.4, 0.3); chunk.rotation.set(0.2, 0, Math.PI / 2); p.add(chunk);
+      }
+      p.traverse((o) => { if (o.isMesh) { o.castShadow = rr < 20; o.receiveShadow = true; } });
+    }
+  }
+  if (M.rubble) {
+    const rm = new THREE.MeshStandardMaterial({ color: '#77736a', roughness: 1, flatShading: true });
+    for (let i = 0; i < M.rubble; i++) {
+      const a = rnd() * TAU, rr = radius + 1 + rnd() * 30, x = Math.cos(a) * rr, z = Math.sin(a) * rr, s2 = 0.3 + rnd() * 1.1;
+      const b = new THREE.Mesh(rnd() < 0.6 ? new THREE.BoxGeometry(s2 * 1.6, s2 * 0.5, s2) : new THREE.DodecahedronGeometry(s2 * 0.6, 0), rm);
+      b.position.set(x, groundAt(x, z) + s2 * 0.15, z); b.rotation.set((rnd() - 0.5) * 0.5, rnd() * TAU, (rnd() - 0.5) * 0.5); b.castShadow = rr < 18; b.receiveShadow = true; arena.add(b);
+    }
+    // a low broken wall line off to one side, the old causeway's parapet
+    for (let k = 0; k < 9; k++) { if (rnd() < 0.3) continue; const a = 3.6 + k * 0.07, rr = 16, b = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.6 + rnd() * 1.4, 0.6), rm); b.position.set(Math.cos(a) * rr, groundAt(Math.cos(a) * rr, Math.sin(a) * rr) + 0.4, Math.sin(a) * rr); b.rotation.y = -a + Math.PI / 2; b.castShadow = true; arena.add(b); }
   }
 
   // the moon: a pale disc with soft craters and a halo, hung low in the daylight sky (no fog, so the haze can't eat it)

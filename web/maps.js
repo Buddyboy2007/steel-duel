@@ -15,6 +15,8 @@
 //   dunes:  open rust-red sand that rolls away in dunes; moon = a pale disc in the sky; wreck / castle = far
 //           silhouettes; graveyard = how many lost blades, bones and shields lie half buried around the ring;
 //           storm = slow red lightning flickers in the far cloud; grim = the random pick favours it (half the episodes)
+//   ruins:  flat = how much of the dune swell survives (a plateau); floor.flags = cracked flagstones; grass, trees,
+//           pillars, rubble = how many golden tufts, autumn trees, broken columns and fallen blocks; peaks.tilt leans the crags
 //   motes:  floating particles { n, color, size, opacity, vy:[min,max], drift, top, fall }
 export const MAPS = {
   coliseum: {
@@ -128,6 +130,21 @@ export const MAPS = {
     motes: [{ n: 500, color: '#e8a090', size: 0.03, opacity: 0.5, vy: [-0.04, 0.03], drift: 1.8, top: 3.5 },
             { n: 120, color: '#ff6a40', size: 0.03, opacity: 0.85, vy: [0.2, 0.5], drift: 0.4, top: 5 }],
     crowd: { hue: [0.0, 0.03], sat: [0.2, 0.2], light: [0.1, 0.1] },
+  },
+  ruins: {
+    setting: 'dunes', onlookers: 0, torches: 0, tiers: 0, colonnade: false, ground: '#7a7466', grim: true, flat: 0.4,
+    name: 'Fallen Causeway', blurb: 'A broken flagstone plateau under grey cloud, gold grass in the cracks and a leaning ridge beyond',
+    floor: { base: '#7c776c', hue: [40, 14], sat: [6, 10], light: [34, 24], rake: ['48,44,36', '190,182,160'], paint: '40,36,30', flags: true, tint: '#d8d4c8' },
+    stone: { wall: [40, 6, 40], stand: [40, 6, 36], cap: '#6a665c', column: '#8a857a' },
+    sky: ['#3e4c5a', '#6e7c8a', '#a8aeb0', '#7e7e72', '#3a3a32'], bg: '#6e7880', fog: ['#7e8a92', 0.011],
+    light: { hemi: ['#aab8c8', '#4a4232', 0.8], sun: ['#ffe8c8', 2.0, [-9, 12, 5]], torch: 0 },
+    moon: null,
+    peaks: { n: 8, r: [50, 70], h: [22, 40], w: 0.3, color: '#3e4448', cap: null, crag: true, tilt: 0.55 },
+    wreck: false, castle: false, graveyard: 18,
+    grass: 2600, trees: 14, pillars: 7, rubble: 40,
+    motes: [{ n: 260, color: '#e8e0c8', size: 0.025, opacity: 0.45, vy: [-0.02, 0.04], drift: 0.9, top: 3.5 },
+            { n: 60, color: '#e8a040', size: 0.05, opacity: 0.8, vy: [-0.25, -0.1], drift: 1.2, top: 5, fall: true }],
+    crowd: { hue: [0.1, 0.05], sat: [0.1, 0.1], light: [0.12, 0.1] },
   },
 };
 export const MAP_IDS = Object.keys(MAPS);

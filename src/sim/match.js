@@ -13,7 +13,7 @@ import { POTIONS, POTION_IDS, potionCard } from './potions.js';
 import { RANGED, SPELL, SPELL_IDS } from './catalog.js';
 
 export const REPLAY_FORMAT = 'steel-duel-replay';
-export const REPLAY_VERSION = 9;   // 9: long-weapon power shove, shields wear instead of stamina and break by default
+export const REPLAY_VERSION = 11;  // 11: spell impact tier 2; earlier recordings keep their original settings
                                    // 6: weapon range (crowding, jamming, short-weapon speed) + one potion per corner per round
 // Agents see the world and update their intentions on this slower clock (10 Hz); the 60 Hz physics never waits for them.
 export const DECISION_TICKS = 6;
@@ -77,7 +77,7 @@ export class Match {
     this.maxTime = maxTime ?? sc.maxTime;       // practice rounds are shorter than scored ones
     this.maxTicks = Math.round(this.maxTime / DT);
     this.replaySource = replay ?? null;
-    this.options = { shieldBreak: true, ...(replay ? replay.options : options) };
+    this.options = { shieldBreak: true, impactBalance: replay ? false : 2, ...(replay ? replay.options : options) };
     this.agents = replay ? null : (agents ?? makeAgents(this.seed, scenario));
     this.names = replay ? replay.names : { red: this.agents.red.name, blue: this.agents.blue.name };
     // Who is really playing: a built-in bot or an external model. Fallbacks are labelled, never passed off as a model.

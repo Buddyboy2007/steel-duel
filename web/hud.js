@@ -188,9 +188,28 @@ class SidePanel {
       tog(r.row, 'broken', a.broken);
       tog(r.row, 'worn', !a.broken && a.cur / a.max < 0.35);
     }
+    // the shield wears down with the armour, so it sits in the same list (durability as a percentage)
+    const sh = f.shield;
+    if (sh) {
+      seen.add('_shield');
+      let r = this.armorRows.get('_shield');
+      if (!r) {
+        const row = el('div', 'arow shieldrow', this.armorBox);
+        r = { row, name: el('span', 'an', row), mat: el('span', 'am', row), meter: el('span', 'ameter', row), val: el('span', 'av', row) };
+        r.fill = el('i', null, r.meter);
+        this.armorRows.set('_shield', r);
+      }
+      const c = sh.broken ? 0 : Math.max(0, Math.min(1, sh.condition ?? 1));
+      setText(r.name, 'Shield'); setText(r.mat, sh.name);
+      setW(r.fill, c);
+      setText(r.val, sh.broken ? 'BROKEN' : `${Math.round(c * 100)}%`);
+      tog(r.row, 'broken', !!sh.broken);
+      tog(r.row, 'worn', !sh.broken && c < 0.35);
+    }
     for (const [slot, r] of this.armorRows) if (!seen.has(slot)) { r.row.remove(); this.armorRows.delete(slot); }
-    tog(this.armorBox, 'none', !(f.armor ?? []).length);
-    if (!(f.armor ?? []).length) this.armorBox.dataset.empty = 'No armor';
+    const anyGear = (f.armor ?? []).length || sh;
+    tog(this.armorBox, 'none', !anyGear);
+    if (!anyGear) this.armorBox.dataset.empty = 'No armor';
 
     const po = f.potion;
     tog(this.flask, 'hidden', !po);
@@ -308,8 +327,11 @@ export class Hud {
     setText(this.bottom, doc.status || '');
 
     setText(this.banner, doc.banner || ''); tog(this.banner, 'show', !!doc.banner);
+    tog(this.banner, 'round-result', doc.phase === 'roundend');
+    tog(this.root, 'result-notes', doc.phase === 'winner');
     const bd = doc.breakdown;
     tog(this.breakdown, 'show', !!bd);
+    tog(this.root, 'replay-notes', !!bd);
     if (bd) { setText(this.bdTitle, `${bd.title ?? 'Breakdown'}${bd.speed != null ? (bd.speed === 0 ? ' · frozen' : ` · ${bd.speed}×`) : ''}`); setText(this.bdText, bd.text ?? ''); }
 
     this.renderCard(doc);
@@ -398,6 +420,8 @@ export class Hud {
       el('div', 'kicker', c, doc.series?.over ? 'Match result' : `Round ${doc.round.n}`);
       el('h1', `t-${champ ?? 'none'}`, c, champ ? `${F[champ].name} wins` : 'Draw');
       el('div', 'subtitle', c, `${doc.round.wins.red} — ${doc.round.wins.blue}`);
+      const rounds = doc.series?.rounds ?? [];
+      if (rounds.length) el('div', 'result-rounds', c, rounds.map(r => `R${r.n} ${r.winner ? F[r.winner].name : 'draw'}`).join(' · '));
       const t = el('table', 'wtable', c);
       const hr = el('tr', null, t); for (const h of ['Round', 'Winner', 'How', 'Time']) el('th', null, hr, h);
       for (const r of doc.series?.rounds ?? []) {

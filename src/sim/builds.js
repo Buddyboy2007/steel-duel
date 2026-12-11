@@ -2,6 +2,7 @@
 // flasks, stance). The choices still roll per seed inside the build, so two fights with the same
 // AI are not identical. Each build is a stand-in until that model submits its own (see roster.js).
 //   weapons: the first few it reaches for     shield: its shield ('none' = a free hand)
+//   spread:  how many of weapons it rolls from (default 3)     shields: a list to roll from instead of one shield
 //   armor:   bonus per material (bigger = it wants that metal more)
 //   stance:  the guard it leans to            flasks: bonus per flask
 // Emerald is in three builds, sapphire in one, so no metal crowds the others out.
@@ -12,19 +13,20 @@ export const BUILDS = {
   },
   chatgpt: {
     name: 'Quick fencer', weapons: ['sword', 'dagger'], blade: 'obsidian', shield: 'buckler', stance: 'hip',
-    armor: { emerald: 1.0, leather: 0.5 }, flasks: { haste: 1.0, wind: 0.4 },
+    armor: { emerald: 1.0 }, flasks: { haste: 1.0, wind: 0.4 },
   },
   gemini: {
     name: 'Shield bruiser', weapons: ['mace', 'axe'], shield: 'heater', stance: 'wall',
     armor: { gold: 0.9, iron: 0.4 }, flasks: { surge: 1.0, temper: 0.4 },
   },
-  grok: {   // heavy: tower shield and netherite, and it will not trade the weight for speed
-    name: 'Heavy tower', weapons: ['mace', 'axe'], shield: 'tower', stance: 'roof',
-    armor: { netherite: 1.2, diamond: 0.6 }, flasks: { mending: 0.6, temper: 1.0 },
+  grok: {   // the boss tank (user's call): always the strongest two-hander, forged in netherite, inside a full netherite set,
+            // which wakes the set's enchantment on the weapon (catalog NETHER). No shield: both hands are on the maul.
+    name: 'Boss tank', weapons: ['maul'], spread: 1, shield: 'none', stance: 'roof', blade: 'netherite', armorSet: 'netherite',
+    armor: { netherite: 1.5 }, flasks: { mending: 0.6, temper: 1.0 },
   },
   codex: {
     name: 'Reach and poke', weapons: ['spear', 'hatchet'], shield: 'none', stance: 'longpoint',
-    armor: { emerald: 0.9, leather: 0.4 }, flasks: { haste: 0.8, mending: 0.4 },
+    armor: { emerald: 0.9 }, flasks: { haste: 0.8, mending: 0.4 },
   },
   llama: {
     name: 'Patient two-hander', weapons: ['greataxe', 'longsword'], shield: 'none', stance: 'ox',
@@ -32,7 +34,7 @@ export const BUILDS = {
   },
   mistral: {
     name: 'Skirmisher', weapons: ['dagger', 'sword', 'hatchet'], shield: 'buckler', stance: 'hip',
-    armor: { leather: 1.0, emerald: 0.6 }, flasks: { haste: 1.0, surge: 0.5 },
+    armor: { emerald: 1.0 }, flasks: { haste: 1.0, surge: 0.5 },
   },
   deepseek: {
     name: 'Sapphire guard', weapons: ['sword', 'mace'], shield: 'round', stance: 'hanging',

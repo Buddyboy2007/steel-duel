@@ -289,12 +289,15 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const budget = ctx.budget ?? Infinity;   // no gear limit: null/undefined budget means free choice
     const prefs = build?.weapons ?? P.weapons ?? WEAPON_PREFS[personality] ?? WEAPON_PREFS.duelist;
     // a forced shield means a free hand: only one-handed weapons are on the table then
-    const pool = force.shield && force.shield !== 'none' && !force.weapon ? prefs.filter((id) => WEAPONS[id]?.hands === 1) : prefs;
-    const weapon = force.weapon ?? pool[Math.floor(rng.range(0, Math.min(3, pool.length)))];
+    // (unknown ids are dropped; if a forced shield leaves nothing one-handed, a plain sword)
+    const known = prefs.filter((id) => WEAPONS[id]);
+    const oneHand = known.filter((id) => WEAPONS[id].hands === 1);
+    const pool = force.shield && force.shield !== 'none' && !force.weapon ? (oneHand.length ? oneHand : ['sword']) : (known.length ? known : ['sword']);
+    const weapon = force.weapon ?? pool[Math.floor(rng.range(0, Math.min(build?.spread ?? 3, pool.length)))];
     const w = WEAPONS[weapon];
     let shield = force.shield ?? 'none';
     // no weapon means no shield either: fists alone fight as MMA
-    if (force.shield === undefined && w.hands === 1 && weapon !== 'unarmed') shield = build?.shield ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
+    if (force.shield === undefined && w.hands === 1 && weapon !== 'unarmed') shield = (build?.shields ? build.shields[Math.floor(rng.range(0, build.shields.length)) % build.shields.length] : build?.shield) ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
     const foeW = ctx.opponent?.force?.weapon ? WEAPONS[ctx.opponent.force.weapon] : null;
     const oppBlunt = !!foeW && (foeW.damage.blunt ?? 0) > 1;
     const W = {
@@ -314,7 +317,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const slots = rules.slots;
     const slotProtW = { head: 1.4, torso: 1.2, legs: 0.8 };
     const slotMoveW = { head: 0.3, torso: 0.8, legs: 1.6 };
-    const armor = { ...(force.armor ?? {}) };
+    // a build can wear one set in every slot whatever the budget (Grok: full netherite); forced test gear still wins
+    const armor = { ...(build?.armorSet && rules.materials[build.armorSet] ? Object.fromEntries(slots.map((sl) => [sl, build.armorSet])) : {}), ...(force.armor ?? {}) };
     const why = {};
     let spent = (w.cost ?? 0) + (SHIELDS[shield]?.cost ?? 0);
     for (const m of Object.values(armor)) if (m) spent += rules.materials[m]?.cost ?? 0;
@@ -336,7 +340,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const free = slots.filter((sl) => !(sl in armor));
     for (const sl of slots) if (sl in armor) why[sl] = `forced ${armor[sl] ?? 'bare'}`;
     let pick = Object.fromEntries(free.map((sl) => [sl, null])), pickS = -Infinity, pickNote = 'bare: no set fits the budget';
-    const mats = Object.keys(rules.materials);
+    // leather is never an AI's own pick (user: it is too poor a set); forced test gear can still use it
+    const mats = Object.keys(rules.materials).filter((id) => id !== 'leather');
     const consider = (asg, bonus, note) => {
       let cost = 0, sc = bonus;
       for (const sl of free) { if (asg[sl]) cost += rules.materials[asg[sl]].cost; sc += slotScore(sl, asg[sl]); }

@@ -31,6 +31,7 @@ export class ArmorDebris {
         const whole = src.clone(true);
         whole.traverse((o) => { if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; } });
         src.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
+        whole.matrixAutoUpdate = true;
         whole.visible = true;
         this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9, true);
       }
@@ -49,6 +50,48 @@ export class ArmorDebris {
     while (this.bits.length > MAX) this.drop(this.bits[0]);
   }
 
+  // A broken helmet drops from the head instead of being thrown almost straight back up
+  // like generic armor. Its detached mesh never follows the body after the break.
+  releaseHelmet(src, head, away = [0, 0, 0]) {
+    if (!src || !head) return false;
+    src.updateWorldMatrix(true, true);
+    const obj = src.clone(true);
+    src.matrixWorld.decompose(obj.position, obj.quaternion, obj.scale);
+    if (obj.position.distanceTo(new THREE.Vector3(...head)) > .40) obj.position.fromArray(head);
+    obj.traverse(o => {
+      o.layers.set(0);
+      if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; }
+    });
+    obj.visible = true;
+    const dir = new THREE.Vector3(away[0], 0, away[2]);
+    if (dir.lengthSq() < .0001) dir.set(.8,0,.6);
+    this.add(obj, dir.normalize(), 1.65, .22, 5, true);
+    this.bits.at(-1).helmet = true;
+    this.shatter([src], head, { shards: 6, min: 2, whole: false });
+    src.visible = false;
+    return true;
+  }
+
+  shatterHelmet(src, head, away = [0, 0, 0]) {
+    if(!src||!head)return 0;
+    src.visible=false;
+    const base=firstMaterial(src);
+    if(!base)return 0;
+    const start=this.bits.length;
+    const C=new THREE.Vector3(...head), bias=new THREE.Vector3(away[0],0,away[2]).normalize();
+    for(let i=0;i<9;i++){
+      const bit=new THREE.Mesh(SHARD_GEOS[i%SHARD_GEOS.length],fadeable(base));
+      const theta=i/9*2*Math.PI;
+      const dir=new THREE.Vector3(Math.cos(theta),0,Math.sin(theta)).addScaledVector(bias,.42).normalize();
+      bit.position.copy(C).addScaledVector(dir,.058);bit.position.y+=rnd(-.03,.046);
+      bit.scale.setScalar(i<2?.10:rnd(.024,.061));bit.rotation.set(rnd(0,6),rnd(0,6),rnd(0,6));
+      bit.castShadow=true;
+      this.add(bit,dir,i<2?1.55:rnd(1.45,3.5),rnd(-.4,.54),i<2?7:13);
+      this.bits.at(-1).helmet=true;
+    }
+    return this.bits.length-start;
+  }
+
   add(obj, dir, speed, up, spin, whole = false) {
     this.scene.add(obj);
     this.bits.push({ obj, whole, v: new THREE.Vector3(dir.x * speed, up, dir.z * speed), w: new THREE.Vector3(rnd(-spin, spin), rnd(-spin, spin), rnd(-spin, spin)), age: 0, rest: false, lift: 0 });
@@ -60,16 +103,18 @@ export class ArmorDebris {
     this.bits.splice(this.bits.indexOf(b), 1);
   }
 
-  update(dt) {
-    if (!(dt > 0)) return;
+  update(dt, helmetDt = dt) {
+    if (!(dt > 0 || helmetDt > 0)) return;
     for (const b of [...this.bits]) {
-      b.age += dt;
+      const step = b.helmet ? Math.min(.035, helmetDt) : dt;
+      if (!(step > 0)) continue;
+      b.age += step;
       if (b.age > LIFE) { this.drop(b); continue; }
       const o = b.obj;
       if (!b.rest) {
-        b.v.y -= GRAV * dt;
-        o.position.addScaledVector(b.v, dt);
-        o.rotation.x += b.w.x * dt; o.rotation.y += b.w.y * dt; o.rotation.z += b.w.z * dt;
+        b.v.y -= GRAV * step;
+        o.position.addScaledVector(b.v, step);
+        o.rotation.x += b.w.x * step; o.rotation.y += b.w.y * step; o.rotation.z += b.w.z * step;
         // a whole piece (a helm, a breastplate) lands on its lowest point, not its middle: no floating, no sinking
         const bottom = b.whole ? (o.updateWorldMatrix(true, true), BOX.setFromObject(o).min.y) : o.position.y;
         if (bottom < FLOOR) {
@@ -87,4 +132,4 @@ export class ArmorDebris {
 }
 
 function firstMaterial(o) { let m = null; o.traverse((x) => { if (!m && x.isMesh) m = x.material; }); return Array.isArray(m) ? m[0] : m; }
-function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.userData.o0 = c.opacity; c.transparent = true; return c; }
+function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.userData.o0 = c.opacity; c.clippingPlanes = null; c.clipShadows = false; c.transparent = true; c.depthWrite = false; return c; }

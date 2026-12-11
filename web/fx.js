@@ -121,7 +121,9 @@ export class CombatFX {
     // shift the samples back one, ageing them
     for (let i = T.N - 1; i > 0; i--) { T.base[i] = T.base[i - 1]; T.tip[i] = T.tip[i - 1]; T.age[i] = T.age[i - 1]; }
     if (live && pose?.weapon) {
-      const wa = pose.weapon.a, wb = pose.weapon.b, f = Math.max(0.3, strike?.[0] ?? 0.4);
+      const wa = pose.weapon.a, wb0 = pose.weapon.b, sword = /sword|sabre|saber|rapier|katana/.test(snap.loadout?.weapon ?? '');
+      const wb = sword ? wb0.map((v,i) => v + (v-wa[i])*.17) : wb0;
+      const f = Math.max(0.3, (strike?.[0] ?? 0.4) - (sword ? .14 : 0));
       T.base[0] = [wa[0] + (wb[0] - wa[0]) * f, wa[1] + (wb[1] - wa[1]) * f, wa[2] + (wb[2] - wa[2]) * f];
       T.tip[0] = [...wb]; T.age[0] = 0;
     } else { T.base[0] = T.base[1]; T.tip[0] = T.tip[1]; T.age[0] = 9; }
