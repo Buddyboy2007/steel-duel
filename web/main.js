@@ -25,7 +25,8 @@ import { POTIONS } from '../src/sim/potions.js';
 import { buildFeed } from '../src/sim/feed.js';
 import { skinFor } from '../src/sim/vanity.js';
 import { buildArena } from './arena.js';
-import { mapFor } from './maps.js';
+import { mapFor, MAPS } from './maps.js';
+import { makePost } from './post.js';
 import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
 import { CombatFX, GLOW, STAR } from './fx.js';
 import { ShotView, SHOT_IMPACT } from './shots.js';
@@ -34,7 +35,7 @@ import { ArmorDebris } from './debris.js';
 import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
-import { sfx, isMuted } from './sound.js';
+import { sfx, isMuted, music } from './sound.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
@@ -95,9 +96,15 @@ const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 camera.position.set(0, 3.4, ARENA.radius + 0.1); camera.lookAt(0, 0.9, 0);   // where the card orbit starts, inside the wall
 const mapId = mapFor(q.get('map'), seed);           // cosmetic only: the sim never sees the map
 const arena = buildArena(scene, { radius: ARENA.radius, map: mapId });
+const MAPDEF = MAPS[mapId] ?? MAPS.coliseum;
+const post = makePost(renderer, scene, camera, { enabled: q.get('fx') !== '0', grim: !!MAPDEF.grim });
+// weight on impact (view only): a heavy blow freezes the picture for a few frames (hitstop), a finishing blow
+// drops the fight into slow motion for a beat, and both kick the lens
+const impact = { stop: 0, slow: 0 };
 function resize() {
   const r = stage.getBoundingClientRect();
   renderer.setSize(Math.max(1, r.width), Math.max(1, r.height), false);
+  post?.setSize(Math.max(1, r.width), Math.max(1, r.height));
   camera.aspect = Math.max(1, r.width) / Math.max(1, r.height); camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -142,6 +149,29 @@ function updateSparks(dt) {
     C[i * 3] = s.c[0] * a; C[i * 3 + 1] = s.c[1] * a; C[i * 3 + 2] = s.c[2] * a;
   }
   sparkGeo.attributes.position.needsUpdate = true; sparkGeo.attributes.color.needsUpdate = true;
+}
+
+// sand and dust: soft, heavy-ish clouds in the floor's own colour, kicked out low and settling slowly
+const DUST_N = 320, dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST_N * 3).fill(-50), 3));
+const dustTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); return t; })();
+const dustCloud = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 0.55, map: dustTex, color: new THREE.Color(MAPDEF.floor.base).lerp(new THREE.Color('#e8d8c0'), 0.35), transparent: true, opacity: 0.55, depthWrite: false }));
+dustCloud.frustumCulled = false; scene.add(dustCloud);
+const dp = Array.from({ length: DUST_N }, () => ({ life: 0, p: [0, -50, 0], v: [0, 0, 0] })); let dpNext = 0;
+function dustBurst(at, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const d = dp[dpNext]; dpNext = (dpNext + 1) % DUST_N; const a = vfxRng() * Math.PI * 2, k = speed * (0.3 + vfxRng());
+    d.p = [at[0] + Math.cos(a) * 0.2, at[1] + vfxRng() * 0.2, at[2] + Math.sin(a) * 0.2]; d.v = [Math.cos(a) * k, 0.4 + vfxRng() * speed * 0.5, Math.sin(a) * k]; d.life = 1.2 + vfxRng() * 1.2;
+  }
+}
+function updateDust(dt) {
+  const P = dustGeo.attributes.position.array;
+  for (let i = 0; i < DUST_N; i++) {
+    const d = dp[i];
+    if (d.life > 0) { d.life -= dt; const drag = Math.exp(-dt * 2.6); d.v[0] *= drag; d.v[2] *= drag; d.v[1] = d.v[1] * drag - 0.6 * dt; for (let k = 0; k < 3; k++) d.p[k] += d.v[k] * dt; if (d.p[1] < 0.03) { d.p[1] = 0.03; d.v[1] = 0; } }
+    P[i * 3] = d.p[0]; P[i * 3 + 1] = d.life > 0 ? d.p[1] : -50; P[i * 3 + 2] = d.p[2];
+  }
+  dustGeo.attributes.position.needsUpdate = true;
 }
 
 // slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
@@ -416,6 +446,7 @@ function logLine(e) {
 const S = { phase: 'intro', t: 0, banner: null, breakdown: null, practiced: practiceSec <= 0, roundStart: 0, paused: false, saved: null };
 function go(phase) { S.phase = phase; S.t = 0; S.banner = null; S.breakdown = null; enter(phase); }
 function enter(phase) {
+  music.mode({ intro: 'calm', explain: 'calm', gear: 'calm', versus: 'build', countdown: 'build', fight: 'fight', practice: 'fight', roundend: 'calm', replay: 'calm', winner: 'finale' }[phase] ?? 'calm');
   if (phase === 'versus') status = series.mode === 'practice' ? 'Practice next: unscored, same gear' : series.n > 1 ? `Round ${series.n}: armor restored to full${series.swapped ? ', corners swapped' : ''}` : 'The scored duel';
   if (phase === 'intro') status = 'Episode opening';
   if (phase === 'explain') status = 'What the fighters can see and do';
@@ -452,13 +483,23 @@ function breakdownText(row, km) {
 function startReplay(row) {
   const km = keyMoment(row);
   if (!km) return false;
-  replayM = new Match({ replay: row.replay, rules });
-  replayM.replies = series.match.replies;
-  const t0 = Math.max(0, km.e.tick - 150);
-  while (replayM.world.tick < t0 && replayM.step());
-  replayPlan = { km, tick: km.e.tick, end: km.e.tick + 60, text: breakdownText(row, km), frozen: 0, label: `${km.label} · round ${row.n}`, row };
-  resetView();
+  // Rewinding re-simulates the round up to the key moment. Done in one go it blocked the page for seconds at
+  // every round end (the stream froze "after a strike"), so it runs a few milliseconds per frame (seekReplay)
+  // while the finished round stays on screen, and the replay only takes over once it has caught up.
+  const sm = new Match({ replay: row.replay, rules });
+  sm.replies = series.match.replies;
+  replayPlan = { km, tick: km.e.tick, end: km.e.tick + 60, text: breakdownText(row, km), frozen: 0, label: `${km.label} · round ${row.n}`, row,
+    seek: sm, seekTo: Math.max(0, km.e.tick - 150) };
   return true;
+}
+// returns true while still rewinding
+function seekReplay(P, budgetMs = 7) {
+  if (!P.seek) return false;
+  const end = performance.now() + budgetMs, m = P.seek;
+  while (m.world.tick < P.seekTo && performance.now() < end) if (!m.step()) { P.seekTo = m.world.tick; break; }
+  if (m.world.tick < P.seekTo) return true;
+  replayM = m; P.seek = null; resetView();
+  return false;
 }
 function stopReplay() { replayM = null; replayPlan = null; resetView(); }
 
@@ -518,7 +559,9 @@ function tickShow(dt) {
       break;
     }
     case 'fight': {
-      advanceSim(dt, simSpeed);
+      if (impact.stop > 0) { impact.stop -= dt; ragRate = 0; }
+      else if (impact.slow > 0) { impact.slow -= dt; ragRate = 0.3 * simSpeed; advanceSim(dt, 0.3 * simSpeed); }
+      else advanceSim(dt, simSpeed);
       if (w.over) S.banner = w.winner ? `${nameOf(w.winner)}${w.endReason ? ' · ' + w.endReason : ''}` : 'DRAW';
       if (m.done) { series.recordRound(); go('roundend'); }
       break;
@@ -531,7 +574,9 @@ function tickShow(dt) {
       break;
     }
     case 'replay': {
-      const P = replayPlan, tk = cur().world.tick;
+      const P = replayPlan;
+      if (seekReplay(P)) { S.breakdown = { title: P.label, text: 'Rewinding to the key moment…', speed: 0 }; status = 'Rewinding to the key moment'; break; }
+      const tk = cur().world.tick;
       let speed, title = P.label;
       if (P.frozen === 1) { speed = 0; P.frozenT = (P.frozenT ?? 0) + dt; if (P.frozenT > D.freeze) P.frozen = 2; }
       else speed = tk < P.tick - 40 ? 0.7 : tk < P.tick ? 0.25 : 0.4;
@@ -597,7 +642,7 @@ function feedTick(dt) {
 // ---------------------------------------------------------------- camera: both fighters side-on, red on the left
 const cam = { target: new THREE.Vector3(0, 1, 0), pos: camera.position.clone(), ang: Math.PI / 2, axis: 0 };
 // the stone wall stands at radius + 0.65 with the crowd behind it: the camera stays inside, over the sand
-const CAM_R = ARENA.radius + 0.1;
+const CAM_R = ARENA.radius + (MAPDEF.grim ? 3.4 : 0.1);   // the open wastes have no wall: the camera may stand back on the sand
 // ---- the director: deliberate, held shots. The broadcast wide shot is the anchor; every other shot is a cut away
 // from it and back (wide → over-the-shoulder → wide → low → wide → first person …), each held for seconds, never
 // mid-shot jumps. Rider shots (shoulder, first person, chest, weapon) ride one fighter and are only cut to while
@@ -657,12 +702,28 @@ function directorEvent(e) {
   else if (e.type === 'shot_parry') sfx.parry();
   else if (e.type === 'shot_block') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
   else if (e.type === 'shot_dodge') sfx.whoosh(1.3);
+  // the score heats up with every blow that lands, most of all the heavy ones
+  if (e.type === 'hit' || e.type === 'shot_hit') music.heat(Math.min(0.25, 0.06 + (e.damage ?? 8) * 0.008));
+  else if (['knockdown', 'armor_break', 'shield_break'].includes(e.type)) music.heat(0.3);
+  if (e.type === 'knockdown') sfx.dust();
   // impacts shake the camera: a solid hit a little, a knockdown more, the blow that ends it most of all
   if (e.type === 'hit') kick(Math.min(0.22, 0.05 + (e.damage ?? 10) * 0.005));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
   else if (e.type === 'knockdown') kick(0.25);
   else if (e.type === 'armor_break' || e.type === 'shield_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
+  if (S.phase === 'fight') {
+    if (e.type === 'hit' && (e.damage ?? 0) >= 14) { impact.stop = Math.max(impact.stop, Math.min(0.11, 0.04 + e.damage * 0.002)); post.punch(Math.min(1, e.damage / 30)); }
+    else if (e.type === 'hit') post.punch(0.15);
+    else if (e.type === 'armor_break' || e.type === 'shield_break') { impact.stop = 0.12; post.punch(1); }
+    else if (e.type === 'knockdown') post.punch(0.5);
+    else if (e.type === 'ko' || e.type === 'dead') { impact.stop = 0.16; impact.slow = 1.4; post.punch(1.2); post.flash(e.type === 'dead' ? 1 : 0.5); }
+  }
+  // sand and dust kicked up where a body hits the ground or a heavy blow lands
+  if (['knockdown', 'ko', 'dead', 'throw'].includes(e.type) || (e.type === 'hit' && (e.damage ?? 0) >= 14)) {
+    const c = series.colorOf(e.target ?? e.who), P = c && now_?.[c]?.snap?.pos;
+    if (P) dustBurst([P[0], 0.05, P[2]], e.type === 'hit' ? 18 : 46, e.type === 'hit' ? 1.6 : 2.8);
+  }
   if (dirc.mode !== 'director') return;
   if (['knockdown', 'ko', 'dead'].includes(e.type)) { cutTo('wide'); dirc.hold = 7; }
 }
@@ -748,7 +809,7 @@ function updateCamera(dt, time) {
   if (carded || !now_) {
     cam.ang += dt * 0.08;
     goalTarget = new THREE.Vector3(0, 0.9, 0);
-    goalPos = new THREE.Vector3(Math.cos(cam.ang) * CAM_R, 3.4, Math.sin(cam.ang) * CAM_R);
+    goalPos = new THREE.Vector3(Math.cos(cam.ang) * CAM_R, MAPDEF.grim ? 1.9 : 3.4, Math.sin(cam.ang) * CAM_R);
   } else {
     // now_ is keyed by competitor colour: red competitor and blue competitor
     const R = now_.red.snap.pos, B = now_.blue.snap.pos;
@@ -759,8 +820,8 @@ function updateCamera(dt, time) {
     let want = cam.axis + Math.PI / 2 + 0.22 * Math.sin(time * 0.07);
     let d = want - cam.ang; d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.ang += Math.sign(d) * Math.min(Math.abs(d), dt * 0.7);
-    const dist = Math.min(8.2, Math.max(4.8, sep * 1.25 + 3.6)), h = 2.1 + sep * 0.14;
-    goalTarget = new THREE.Vector3(mid[0], 1.0, mid[1]);
+    const dist = Math.min(8.2, Math.max(4.8, sep * 1.25 + 3.6)), h = MAPDEF.grim ? 1.3 + sep * 0.07 : 2.1 + sep * 0.14;   // the wastes shoot low, so the sky and the far dunes sit behind the fight
+    goalTarget = new THREE.Vector3(mid[0], MAPDEF.grim ? 1.2 : 1.0, mid[1]);
     goalPos = new THREE.Vector3(mid[0] + Math.cos(cam.ang) * dist, h, mid[1] + Math.sin(cam.ang) * dist);
     const rh = Math.hypot(goalPos.x, goalPos.z);
     if (rh > CAM_R) {
@@ -863,6 +924,13 @@ function runFrame(t) {
   }
 }
 setInterval(() => { const now = performance.now(); if (now - last > 250) runFrame(now); }, 100);
+// A lost WebGL context (another GPU-heavy app, a driver reset) leaves a dead picture that never comes back by
+// itself. Reload the page so it gets a fresh context: Auto resumes at the same episode, a menu match restarts.
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.error('WebGL context lost: reloading');
+  setTimeout(() => location.replace(location.href), 1500);
+});
 // Auto watchdog: a phase that outlives any sane length (say a fight that never ends) moves on to the next episode
 setInterval(() => {
   if (!auto || S.paused) return;
@@ -883,6 +951,7 @@ function frameBody(t) {
   if (colGrp.visible) drawColliders(COLORS.map((c) => now_[c].pose && { ...now_[c].pose, strike: WEAPONS[now_[c].snap.loadout.weapon]?.strike }));
   shots.sync(cur().world.projectiles, alpha, dt);
   updateSparks(dt);
+  updateDust(dt * Math.max(ragRate, 0.25));
   blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
   for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
   fx.update(dt, camera);
@@ -892,7 +961,7 @@ function frameBody(t) {
   separateLabels();
   feedTick(dt);
   if (toastT > 0 && (toastT -= dt) <= 0) toastEl.classList.remove('show');
-  renderer.render(scene, camera);
+  post.render(dt);
 }
 requestAnimationFrame(frame);
 

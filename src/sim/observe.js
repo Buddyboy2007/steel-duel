@@ -41,7 +41,7 @@ export function buildObservation(world, i) {
       clinch: me.clinch ? { role: me.clinch.role, mode: me.clinch.mode ?? 'clinch', t: round(me.clinch.t, 100), choice: me.clinch.choice, tries: me.clinch.tries ?? 0 } : null,
       loadout: me.loadout, profile: me.profile, frame: frameOf(me.loadout), reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
       shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
-      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, spellReady: !!me.shieldBroken && world.t >= (me.spellReadyAt ?? 0), range: weaponRange(me.loadout.weapon),
+      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, spellReady: world.t >= (me.spellReadyAt ?? 0), spells: [...(me.spells ?? [])], rooted: world.t < (me.rootUntil ?? -1), punishReady: Math.max(0, round((me.punishUntil ?? -1) - world.t, 100)), range: weaponRange(me.loadout.weapon),
       // my flask for this round: which one, whether it is drunk, and how long it still works
       potion: me.potion ? { id: me.potion.id, drunk: me.potion.drunk, live: me.potion.drunk && world.t < me.potion.until, left: me.potion.drunk ? round(Math.max(0, me.potion.until - world.t), 10) : 0 } : null,
     },
@@ -65,6 +65,9 @@ export function buildObservation(world, i) {
       const along = (rel[0] * p.vel[0] + rel[1] * p.vel[2]) / sp, miss = Math.abs(rel[0] * p.vel[2] - rel[1] * p.vel[0]) / sp;
       return { id: p.id, kind: p.kind, mine: p.owner === me.id, pos: p.pos.map((x) => round(x, 100)), vel: p.vel.map((x) => round(x, 100)), eta: !p.owner || p.owner === me.id || along < 0 || miss > 0.7 ? null : round(along / sp, 1000), miss: round(miss, 100), reflected: p.reflected };
     }),
+    // area spells on the ground (anyone can see a storm cloud or a glowing patch): stand outside them
+    zones: (world.zones ?? []).map((z) => ({ id: z.id, kind: z.kind, spell: z.spell, mine: z.owner === me.id, center: [...z.center], r: z.r, left: round(Math.max(0, z.dur - z.t), 100),
+      inside: z.kind === 'wave' ? null : Math.hypot(me.pos[0] - z.center[0], me.pos[2] - z.center[2]) <= z.r + 0.3 })),
     arena: { radius: ARENA.radius, myWall: wall(me.pos), oppWall: wall(o.pos), center: [0, 0, 0] },
     events,
   };

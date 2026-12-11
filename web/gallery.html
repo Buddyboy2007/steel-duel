@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- Dev page: every weapon model side by side under arena light, for checking looks. ?blade=gold&element=fire&only=sword,axe -->
+<html><head><meta charset="utf-8"><title>Steel Duel weapon gallery</title>
+<style>html,body{margin:0;background:#16110d;overflow:hidden}canvas{display:block}#l{position:fixed;left:0;right:0;bottom:6px;color:#c9b89a;font:11px monospace;display:flex;justify-content:space-around}</style>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }</script>
+</head><body><div id="l"></div><script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { FighterView } from './fighter.js';
+import { WEAPONS } from '../src/sim/catalog.js';
+const q = new URLSearchParams(location.search);
+const ids = (q.get('only')?.split(',') ?? Object.keys(WEAPONS)).filter((k) => WEAPONS[k] && k !== 'unarmed');
+const R = new THREE.WebGLRenderer({ antialias: true }); R.setSize(innerWidth, innerHeight); R.toneMapping = THREE.ACESFilmicToneMapping; document.body.appendChild(R.domElement);
+const S = new THREE.Scene(); S.background = new THREE.Color('#2a1d15');
+S.environment = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), 0.04).texture;
+S.add(new THREE.HemisphereLight('#ffe8cc', '#3a2418', 1.2)); const sun = new THREE.DirectionalLight('#ffd9a8', 2.6); sun.position.set(2, 3, 4); S.add(sun);
+const cols = Math.min(ids.length, +(q.get('cols') ?? 9)), rows = Math.ceil(ids.length / cols), gap = 0.62;
+const lab = document.getElementById('l'); const grps = [];
+ids.forEach((id, i) => {
+  const v = new FighterView({ side: 'red', name: id, kind: 'model', loadout: { weapon: id, ancestry: 'human', inspiration: 'rome', armor: {}, blade: q.get('blade') ?? 'steel', element: q.get('element') ?? 'none', shield: 'none' } });
+  const g = v.weaponGrp; v.g.remove(g); const c = i % cols, r = Math.floor(i / cols);
+  const box = new THREE.Box3().setFromObject(g), h = box.max.y - box.min.y, k = Math.min(1, (rows > 1 ? 1.15 : 2.1) / h);
+  const holder = new THREE.Group(); holder.add(g); g.position.y = -(box.min.y + h / 2); holder.scale.setScalar(k);
+  holder.position.set((c - (cols - 1) / 2) * gap, (rows - 1) / 2 * 1.35 - r * 1.35, 0); S.add(holder); grps.push(holder);
+  if (r === rows - 1 || rows === 1) {} 
+});
+lab.textContent = ids.join(' · ');
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100); cam.position.set(0, 0, Math.max(cols * gap * 1.05, rows * 2.5) + 0.6); cam.lookAt(0, 0, 0);
+let t = 0; (function f() { t += 0.016; for (const g of grps) g.rotation.y = q.get('spin') === '0' ? +(q.get('ang') ?? 0.5) : Math.sin(t * 0.6) * 0.9; R.render(S, cam); window.__ready = true; requestAnimationFrame(f); })();
+</script></body></html>

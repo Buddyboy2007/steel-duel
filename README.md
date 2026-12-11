@@ -42,6 +42,9 @@ In a match: Space pauses · N skips a card · D shows colliders · L opens the l
 | `clean=1` | No HUD on the page |
 | `full=1` | Canvas fills the window |
 | `publish=0` | Don't feed the overlay |
+| `map` | Force a map (`wastes` Moonwreck Dunes, `scarlet` Bloodsky Barrens, and the rest in `web/maps.js`); the gritty maps take about half of all episodes |
+| `fx=0` | Turns off post-processing (bloom and colour grade) |
+| `music=0` | Turns off the score |
 | `shieldBreak=0` | Keeps shields whole (on by default: shield blocks cost the shield, not stamina, and it can splinter) |
 
 ## AI identities (src/sim/roster.js, data/picks.json)
@@ -115,6 +118,10 @@ A style is how the fight engine pilots a fighter: temperament (aggression, cauti
 ## Sound (web/sound.js)
 
 Recorded takes in `web/sfx/` play where they exist: kicks, weapon hits, shield blocks, parries and shield breaks (`kick1.ogg`, `hit2.ogg` and so on). That folder is local only and gitignored, so a fresh clone falls back to sounds synthesized in the browser with WebAudio. Everything else is always synthesized: clangs on metal, swing whooshes, shots, knockdowns and the KO. Browsers only start audio after the first click or key press. M mutes.
+
+The score is original and generated live in WebAudio, with no recordings: a detuned low drone, a slow minor choir pad and wind under everything. In a fight, war drums and a bowed string ostinato come in and thicken as blows land (`music.heat`). The killing blow hits one huge drum, then the drums drop out for a breath. Heavy hits add a sub-bass thump under the recorded strike.
+
+`web/gallery.html` is a dev page that lines up every weapon model (`?only=sword,axe`, `ang=`, `element=`, `spin=0`).
 
 ## Website (docs/, tools/build-site.js)
 

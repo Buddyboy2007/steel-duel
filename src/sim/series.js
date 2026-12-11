@@ -6,6 +6,7 @@
 //     with swapSides each even round starts them in the opposite corners. `simSide(color)` maps colour -> the
 //     World's side ('red' starts south of centre, 'blue' north) for the current round.
 //   - A short unscored practice bout can run before round one (same gear, never counted).
+import { reviewRound } from './review.js';
 import { Match, makeAgents, DEFAULT_SCENARIO, SCENARIOS } from './match.js';
 import { childSeed } from './rng.js';
 
@@ -86,8 +87,16 @@ export class Series {
     const res = this.match.result();
     const winner = res.winner ? this.colorOf(res.winner) : null;
     if (winner) this.wins[winner]++;
-    const replay = { ...this.match.toReplay(), round: this.n, swapped: this.swapped, colorOfSide: { red: this.colorOf('red'), blue: this.colorOf('blue') } };
-    const row = { n: this.n, winner, simWinner: res.winner, swapped: this.swapped, reason: res.reason, time: res.time, hash: res.hash, result: res, replay };
+    // each fighter looks back on the round, marks itself out of 10 and carries its lessons into the next one
+    const reviews = {};
+    for (const side of ['red', 'blue']) {
+      const rv = reviewRound(res, this.match.world.events, side);
+      reviews[this.colorOf(side)] = { ...rv, side: this.colorOf(side) };
+      const agent = this.match.agents?.[side];
+      if (typeof agent?.learn === 'function') agent.learn(rv);
+    }
+    const replay = { ...this.match.toReplay(), round: this.n, swapped: this.swapped, reviews, colorOfSide: { red: this.colorOf('red'), blue: this.colorOf('blue') } };
+    const row = { n: this.n, winner, simWinner: res.winner, swapped: this.swapped, reason: res.reason, time: res.time, hash: res.hash, result: res, replay, reviews };
     this.rounds.push(row);
     this.recorded = true;
     return row;

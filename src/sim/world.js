@@ -2,7 +2,7 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, LIGHTEST_WEAPON } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, SPELL_IDS, spellOf, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, isReachy, LIGHTEST_WEAPON, SHIELD_MATS, MASTERIES } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS, canDrink } from './potions.js';
 import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
 import { dirToWorld } from './math.js';
@@ -61,7 +61,7 @@ export function quantizeControl(c) {
       }
     }
     if (a.kind === 'shove' && a.power) act.power = true;
-    if (a.kind === 'shoot' && a.magic) act.magic = true;   // the spell, once the shield has broken
+    if (a.kind === 'shoot' && a.magic) { act.magic = true; if (SPELL_IDS.includes(a.spell)) act.spell = a.spell; }   // a spell from this round's book
     if (a.kind === 'evade' || a.kind === 'roll' || a.kind === 'slip') act.dir = [round(q(a.dir?.[0], 0.05), 100), round(q(a.dir?.[1] ?? -1, 0.05), 100)];
     out.action = act;
   }
@@ -186,7 +186,7 @@ function makeFighter(id, loadout, rules, pos, yaw) {
     guard: { h: 0, s: 0 }, guardTarget: { h: 0, s: 0 }, guardSetAt: -1, guardSettledAt: 0,
     state: 'idle', stateT: 0, action: null, actionSeq: 0,
     stamina: profile.staminaMax, vitality: 100,
-    counterUntil: -1, rollOpenUntil: -1, heaveReadyAt: 0, skidUntil: -1, clinch: null,
+    counterUntil: -1, punishUntil: -1, punishOn: null, rollOpenUntil: -1, heaveReadyAt: 0, skidUntil: -1, clinch: null,
     walkPhase: 0, stepAmp: 0, stepDir: [0, 1], weave: 0,
     prevWeapon: null, prevAux: null, deflect: [0, 0, 0],
     stats: { attacks: 0, feints: 0, counters: 0, hits: 0, haftHits: 0, blocked: 0, parried: 0, whiffs: 0, kicks: 0, punches: 0, shoves: 0, bashes: 0, grapples: 0, throws: 0, evades: 0, rolls: 0, dodged: 0, damageDealt: 0, knockdowns: 0 },
@@ -228,7 +228,7 @@ export function offHandFree(weapon) { return weapon.hands !== 2 && weapon.id !==
 export class World {
   // collision: test-only knobs for the swept shield/weapon/body test (defaults are what matches use).
   // potions: { red: id|null, blue: id|null }, the flask each corner carries this round (potions.js).
-  constructor({ seed, rules, red, blue, collision = {}, options = {}, potions = {} }) {
+  constructor({ seed, rules, red, blue, collision = {}, options = {}, potions = {}, spells = {} }) {
     // shieldBreak: ON by default (shield blocks cost the shield, not stamina); a match may turn it off.
     // Armor wears out per piece; both come back whole next round.
     this.options = { shieldBreak: true, ...options };
@@ -247,7 +247,12 @@ export class World {
     for (const f of this.fighters) {
       const id = potions[f.id];
       f.potion = POTIONS[id] ? { id, drunk: false, at: -1, until: -1 } : null;
+      // this round's spellbook (picked before the bell); old replays fall back to the loadout's single spell
+      const book = (spells[f.id] ?? []).filter((s) => SPELL_IDS.includes(s));
+      f.spells = book.length ? book.slice(0, SPELL.book) : [spellOf(f.loadout)];
+      f.spellReadyAt = SPELL.first;
     }
+    this.zones = [];         // area spells on the ground: { id, kind, spell, owner, center, r, t, dur, ... }
     this.projectiles = [];   // shots in flight: { id, kind, owner, pos, vel, ttl, firedAt, reflected }
     this.shotSeq = 0;
     this.history = []; // public snapshots per tick, for perception delay
@@ -312,8 +317,11 @@ export class World {
       drink: !!f.potion && !f.potion.drunk && canDrink(f.potion.id, f),
       // the arm that held the shield is free: a one-hander can throw a jab with it
       punch: !!f.shieldBroken && offHandFree(weapon),
-      // a shield OR a ranged weapon, never both: the ranged pick at long range; the spell only once a shield has broken, and rarely
-      shoot: len(sub(opp.pos, f.pos)) >= RANGED_MIN && opp.state !== 'dead' && (req.magic ? !!f.shieldBroken && this.t >= (f.spellReadyAt ?? 0) : !!RANGED[f.loadout.ranged]),
+      // a shield OR a ranged weapon, never both: the ranged pick at long range. Spells: anyone, any page of this
+      // round's book, one every SPELL.gap s; the self-cast Mend at any range, everything else from range
+      shoot: opp.state !== 'dead' && (req.magic
+        ? this.t >= (f.spellReadyAt ?? 0) && f.spells.includes(req.spell ?? f.spells[0]) && (RANGED[req.spell ?? f.spells[0]].self || len(sub(opp.pos, f.pos)) >= RANGED_MIN)
+        : !!RANGED[f.loadout.ranged] && len(sub(opp.pos, f.pos)) >= RANGED_MIN),
     }[kind];
     if (!legal) return false;
     const d = len(sub(opp.pos, f.pos));
@@ -336,7 +344,7 @@ export class World {
     if (opening) f.rollOpenUntil = -1;
     const cost = opening && kind === 'attack' ? 0 : Math.max(0, +this.rules.actionCost(view, { kind, weapon, power }) || 0);
     f.stamina = Math.max(0, f.stamina - cost);
-    f.shotKind = kind === 'shoot' ? (req.magic ? f.loadout.spell : f.loadout.ranged) : null;
+    f.shotKind = kind === 'shoot' ? (req.magic ? req.spell ?? f.spells[0] : f.loadout.ranged) : null;
     if (kind === 'shoot' && req.magic) f.spellReadyAt = this.t + SPELL.gap;
     let [windup, active, recovery] = this.timings(f, kind, weapon, req.style, d);
     if (opening) { windup *= 0.6; if (kind === 'drink') { active *= 0.6; recovery *= 0.6; } }
@@ -387,7 +395,9 @@ export class World {
   // potion and frost chill multiply together
   potionMul(f, key) {
     return (this.potionLive(f)?.[key] ?? 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1)
-      * (key === 'moveMul' && this.t < (f.hobbleUntil ?? -1) ? MMA.hobble.moveMul : 1);   // legs kicked out from under them
+      * (key === 'moveMul' && this.t < (f.hobbleUntil ?? -1) ? MMA.hobble.moveMul : 1)
+      * (key === 'moveMul' && this.t < (f.rootUntil ?? -1) ? 0 : 1)
+      * (key === 'moveMul' && this.t < (f.slowUntil ?? -1) ? MASTERIES.slow.moveMul : 1);   // a cudgel or lash dragged at the legs   // vines (or ice) hold the feet fast   // legs kicked out from under them
   }
 
   // ---- MMA head movement: an MMA fighter slips 70% of what would land on the body ------------------------------
@@ -395,6 +405,7 @@ export class World {
   // staggered, nor in the middle of their own committed strike.
   mmaDodge(def, att, what) {
     if (!isMMA(def.loadout) || def.state === 'dead' || def.state === 'down' || def.state === 'stagger' || def.state === 'clinch') return false;
+    if (this.punishing(att, def)) return false;   // the sure follow-up after a grapple is broken or a choke stuffed
     if (def.state === 'action' && def.action.phase === 'active' && def.action.kind !== 'slip' && def.action.kind !== 'evade') return false;
     if (this.rng.next() >= MMA.dodge) return false;
     const toAtt = norm(sub(att.pos, def.pos)), { r: rt } = basis(def.yaw);
@@ -413,9 +424,24 @@ export class World {
   }
 
   // ---- enchantments: a clean body hit (not the haft) from a flaming or frost weapon leaves a status ----------
-  elementHit(att, def, haft, o) {
+  elementHit(att, def, haft, o, zone) {
     const e = ELEMENTS[att.loadout.element ?? 'none'];
     if (!e?.status || haft || def.state === 'dead') return;
+    if (e.status === 'corrode') {   // acid: any landed blow, armour or flesh
+      const fresh = !(this.t < (def.acidUntil ?? -1));
+      def.acidUntil = round(this.t + e.dur, 1e6);
+      if (fresh) this.log('corrode', def, { by: att.id, dur: e.dur }, `${def.id} is splashed with acid (${e.dur}s)`);
+      return;
+    }
+    if (e.status === 'root') {   // vines: only where the blow found bare flesh
+      const slot = { head: 'head', torso: 'torso', arms: 'torso', legs: 'legs' }[zone] ?? 'torso';
+      const bare = !(def.armorCondition[slot] > 0);
+      if (!bare || !(o?.vitalityDamage > 0)) return;
+      const fresh = !(this.t < (def.rootUntil ?? -1));
+      def.rootUntil = round(this.t + e.dur, 1e6);
+      if (fresh) this.log('root', def, { by: att.id, dur: e.dur, zone }, `vines wrap ${def.id}'s bare ${zone}: rooted for ${e.dur}s`);
+      return;
+    }
     if ((e.status === 'burn' || e.status === 'poison') && !(o?.vitalityDamage > 0)) return;   // fire and venom only take hold on flesh: armour first
     if (e.status === 'shock') {   // storm: a chance, on any landed swing, to stun the target outright
       if (this.rng.next() >= e.chance) return;
@@ -432,14 +458,15 @@ export class World {
     const key = e.status === 'burn' ? 'burnUntil' : 'chillUntil';
     const fresh = !(this.t < (def[key] ?? -1));
     def[key] = round(this.t + e.dur, 1e6);
-    if (fresh) this.log(e.status, def, { by: att.id, dur: e.dur }, `${def.id} ${e.status === 'burn' ? 'catches fire' : 'is chilled'} (${e.dur}s)`);
+    if (e.status === 'burn') def.burnRate = e.burnPerSec ?? ELEMENTS.fire.burnPerSec;
+    if (fresh) this.log(e.status, def, { by: att.id, dur: e.dur }, `${def.id} ${e.status === 'burn' ? (e.id === 'darkflame' ? 'is wreathed in dark flame' : 'catches fire') : 'is chilled'} (${e.dur}s)`);
   }
   elementTick(f) {
     if (f.state === 'dead') return;
-    const burn = this.t < (f.burnUntil ?? -1), sick = this.t < (f.poisonUntil ?? -1);
-    if (!burn && !sick) return;
-    f.vitality = Math.max(0, f.vitality - ((burn ? ELEMENTS.fire.burnPerSec : 0) + (sick ? POISON.perSec : 0)) * DT);
-    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: burn ? 'burning' : 'poison' }, `${f.id} ${burn ? 'burns down' : 'succumbs to the poison'}`); this.finish(this.other(f).id, 'ko'); }
+    const burn = this.t < (f.burnUntil ?? -1), sick = this.t < (f.poisonUntil ?? -1), acid = this.t < (f.acidUntil ?? -1);
+    if (!burn && !sick && !acid) return;
+    f.vitality = Math.max(0, f.vitality - ((burn ? (f.burnRate ?? ELEMENTS.fire.burnPerSec) : 0) + (sick ? POISON.perSec : 0) + (acid ? ELEMENTS.acid.perSec : 0)) * DT);
+    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: burn ? 'burning' : sick ? 'poison' : 'acid' }, `${f.id} ${burn ? 'burns down' : sick ? 'succumbs to the poison' : 'is eaten away by the acid'}`); this.finish(this.other(f).id, 'ko'); }
   }
   poison(att, def, dur) {
     const fresh = !(this.t < (def.poisonUntil ?? -1));
@@ -486,6 +513,7 @@ export class World {
     const r = RANGED[f.action?.ranged ?? f.loadout.ranged] ?? RANGED.arrow;
     const opp = this.other(f);
     const seen = this.perceived(this.fighters.indexOf(opp)).pos;
+    if (r.area) return this.castArea(f, r, seen);
     const pose = computePose(f);
     const from = add(lerp(pose.joints.shoulderL, pose.joints.handL, 0.8), v(0, 0.05, 0));
     const target = v(seen[0], 1.3, seen[2]);
@@ -497,7 +525,108 @@ export class World {
     const p = { id: ++this.shotSeq, kind: r.id, owner: f.id, pos: from, prev: from, vel, ttl: SHOT.ttl, firedAt: this.t, reflected: 0, passed: null };
     this.projectiles.push(p);
     const magic = !!f.action?.magic;
-    this.log('shot', f, { ranged: r.id, magic, shot: p.id, from: from.map((x) => round(x, 100)), dist: round(len(sub(opp.pos, f.pos)), 100) }, `${f.id} ${{ fireball: 'hurls a fireball', iceball: 'hurls an iceball', lightning: 'calls down lightning', arrow: 'looses an arrow', crossbow: 'shoots a crossbow bolt', revolver: 'fires the revolver' }[r.id]}${magic ? ' — the shield is gone, so the spell comes out' : ''}`);
+    this.log('shot', f, { ranged: r.id, magic, shot: p.id, from: from.map((x) => round(x, 100)), dist: round(len(sub(opp.pos, f.pos)), 100) }, `${f.id} ${{ fireball: 'hurls a fireball', iceball: 'flings an ice shard', arrow: 'looses an arrow', crossbow: 'shoots a crossbow bolt', revolver: 'fires the revolver' }[r.id]}${magic ? ' — the shield is gone, so the spell comes out' : ''}`);
+  }
+
+  // ---- area spells: nothing flies; the spell lands on the ground and works on whoever is inside, caster too ----
+  castArea(f, r, seen) {
+    const A = r.area;
+    const at = A.kind === 'wave' || A.kind === 'mend' ? v(f.pos[0], 0, f.pos[2]) : v(seen[0], 0, seen[2]);
+    const z = { id: ++this.shotSeq, kind: A.kind, spell: r.id, owner: f.id, center: at.map((x) => round(x, 1000)), r: A.r ?? 0, t: 0, dur: A.dur ?? A.delay ?? (A.reach / A.speed), next: A.every ?? 0, hit: {} };
+    this.zones.push(z);
+    const say = { storm: 'calls down a thunderstorm', blizzard: 'calls up a blizzard', eruption: 'makes the ground glow under', wave: 'stamps a quake into the sand', mend: 'glows with mending light' }[A.kind];
+    this.log('shot', f, { ranged: r.id, magic: true, area: A.kind, zone: z.id, center: z.center, r: z.r, dur: z.dur }, `${f.id} ${say}${A.kind === 'eruption' ? ` ${this.other(f).id}` : ''}`);
+  }
+
+  // flat damage from an area spell, straight to health (no armour roll: a lightning bolt does not care for plate)
+  zoneHurt(z, f, dmg, why, at) {
+    if (f.state === 'dead' || this.over || dmg <= 0) return false;
+    if (this.invulnerable(f)) return false;   // rolled through it
+    if (isMMA(f.loadout) && z.owner !== f.id) dmg *= MMA.spellMul;
+    dmg *= 1 - Math.min(0.8, f.rawProfile?._resist ?? 0);   // netherite turns magic aside
+    f.vitality = Math.max(0, f.vitality - dmg);
+    const att = this.fighters.find((x) => x.id === z.owner);
+    if (att && att !== f) { att.stats.damageDealt += dmg; att.stats.spellHits = (att.stats.spellHits ?? 0) + 1; }
+    this.log('zone_hit', f, { spell: z.spell, zone: z.id, area: z.kind, damage: round(dmg, 10), at: at?.map((x) => round(x, 100)), by: z.owner, self: z.owner === f.id }, `${why} hits ${f.id}${z.owner === f.id ? ' (their own spell!)' : ''} — ${round(dmg, 10)} dmg`);
+    if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: z.spell }, `${f.id} falls to the ${RANGED[z.spell].name.toLowerCase()}`); this.finish(this.other(f).id, 'ko'); }
+    return true;
+  }
+
+  stepZones() {
+    if (!this.zones.length) return;
+    const keep = [];
+    for (const z of this.zones) {
+      z.t += DT;
+      const A = RANGED[z.spell].area, c = z.center;
+      const flat = (f) => Math.hypot(f.pos[0] - c[0], f.pos[2] - c[2]);
+      if (this.over) continue;
+      if (z.kind === 'storm') {
+        // a bolt every `every` s: some aimed at whoever stands in the storm, the rest anywhere under the cloud
+        z.next -= DT;
+        if (z.next <= 0 && z.t < z.dur) {
+          z.next += A.every;
+          const inside = this.fighters.filter((f) => f.state !== 'dead' && flat(f) <= z.r);
+          let p;
+          if (inside.length && this.rng.next() < A.aim) {
+            const f = inside[Math.floor(this.rng.next() * inside.length)];
+            const ang = this.rng.next() * Math.PI * 2, rr = this.rng.next() * 0.8;
+            p = v(f.pos[0] + Math.cos(ang) * rr, 0, f.pos[2] + Math.sin(ang) * rr);
+          } else {
+            const ang = this.rng.next() * Math.PI * 2, rr = Math.sqrt(this.rng.next()) * z.r;
+            p = v(c[0] + Math.cos(ang) * rr, 0, c[2] + Math.sin(ang) * rr);
+          }
+          this.log('bolt', z.owner, { zone: z.id, at: p.map((x) => round(x, 100)) }, '');
+          for (const f of this.fighters) {
+            if (Math.hypot(f.pos[0] - p[0], f.pos[2] - p[2]) > A.strike) continue;
+            if (this.zoneHurt(z, f, A.dmg, 'a lightning bolt', v(f.pos[0], 1.4, f.pos[2])) && f.state !== 'dead') {
+              f.shockUntil = round(this.t + A.stun, 1e6);
+              this.enterStagger(f, A.stun, 'struck by lightning');
+            }
+          }
+        }
+      } else if (z.kind === 'blizzard') {
+        for (const f of this.fighters) {
+          if (f.state === 'dead' || flat(f) > z.r) continue;
+          f.chillUntil = Math.max(f.chillUntil ?? -1, round(this.t + 0.6, 1e6));
+          if (!this.invulnerable(f)) {
+            f.vitality = Math.max(0, f.vitality - A.perSec * DT);
+            const att = this.fighters.find((x) => x.id === z.owner);
+            if (att !== f) att.stats.damageDealt += A.perSec * DT;
+            if (f.vitality <= 0) { f.state = 'dead'; this.log('ko', f, { by: 'blizzard' }, `${f.id} freezes in the blizzard`); this.finish(this.other(f).id, 'ko'); }
+          }
+        }
+      } else if (z.kind === 'eruption') {
+        if (z.t >= A.delay && !z.done) {
+          z.done = true;
+          this.log('erupt', z.owner, { zone: z.id, at: c }, '');
+          for (const f of this.fighters) {
+            if (flat(f) > z.r) continue;
+            if (this.zoneHurt(z, f, A.dmg, 'the eruption', v(f.pos[0], 0.8, f.pos[2])) && f.state !== 'dead') {
+              f.burnUntil = round(this.t + ELEMENTS.fire.dur, 1e6);
+              this.knockDown(f, 'eruption');
+            }
+          }
+        }
+      } else if (z.kind === 'wave') {
+        // a ring rolling out from the caster; it catches whoever it passes who is on their feet and not rolling
+        const R = A.speed * z.t;
+        z.r = round(R, 1000);
+        for (const f of this.fighters) {
+          if (f.id === z.owner || z.hit[f.id] || Math.abs(flat(f) - R) > A.band) continue;
+          z.hit[f.id] = true;
+          if (f.state === 'down' || f.state === 'dead') continue;
+          if (this.zoneHurt(z, f, A.dmg, 'the quake', v(f.pos[0], 0.2, f.pos[2])) && f.state !== 'dead') {
+            f.stamina = Math.max(0, f.stamina - 22);
+            this.enterStagger(f, 0.9, 'quake');
+          } else if (f.state !== 'dead') this.log('shot_dodge', f, { ranged: 'quake', how: 'roll', attacker: z.owner }, `${f.id} rolls over the quake`);
+        }
+      } else if (z.kind === 'mend') {
+        const f = this.fighters.find((x) => x.id === z.owner);
+        if (f.state !== 'dead') f.vitality = Math.min(100, f.vitality + (A.heal / A.dur) * DT);
+      }
+      if (z.t < z.dur + (z.kind === 'storm' ? 0.4 : 0)) keep.push(z);
+    }
+    this.zones = keep;
   }
 
   stepProjectiles(poses, poses0) {
@@ -588,8 +717,9 @@ export class World {
     }
     if (!bodyHit) return false;
     if (!p.mmaRolled) {
-      p.mmaRolled = true;   // one roll per shot: slipped, it flies on past
-      if (this.mmaDodge(def, att, `${r.name.toLowerCase()} shot`)) { p.passed = def.id; return false; }
+      p.mmaRolled = true;
+      if (SPELL_IDS.includes(p.kind)) p.mmaRolled = 'spell';   // magic cannot be slipped: spells are MMA's bane   // one roll per shot: slipped, it flies on past
+      if (p.mmaRolled !== 'spell' && this.mmaDodge(def, att, `${r.name.toLowerCase()} shot`)) { p.passed = def.id; return false; }
     }
     const zone = bodyHit.zone, damageType = Object.keys(r.dmg)[0];
     const hp = lerp(a, b, 0.5).map((x) => round(x, 100));
@@ -603,7 +733,7 @@ export class World {
   // what a clean hit does on top of the damage
   shotEffect(r, att, def, p, o) {
     const t = this.t;
-    if (r.effect === 'burn' && !(o?.vitalityDamage > 0)) { /* armour held: the flames never reach the body */ }
+    if (r.effect === 'freeze') { def.chillUntil = round(t + ELEMENTS.frost.dur * 1.5, 1e6); def.rootUntil = round(t + 0.9, 1e6); this.enterStagger(def, 0.9, 'frozen solid'); this.log('chill', def, { by: att.id, dur: 0.9, frozen: true }, `${def.id} is frozen solid`); }
     else if (r.effect === 'burn') { const fresh = !(t < (def.burnUntil ?? -1)); def.burnUntil = round(t + ELEMENTS.fire.dur, 1e6); if (fresh) this.log('burn', def, { by: att.id, dur: ELEMENTS.fire.dur }, `${def.id} catches fire`); }
     else if (r.effect === 'chill') { const fresh = !(t < (def.chillUntil ?? -1)); def.chillUntil = round(t + ELEMENTS.frost.dur * 1.5, 1e6); if (fresh) this.log('chill', def, { by: att.id, dur: ELEMENTS.frost.dur * 1.5 }, `${def.id} is chilled`); }
     else if (r.effect === 'shock') { def.shockUntil = round(t + 0.7, 1e6); def.stamina = Math.max(0, def.stamina - 15); this.enterStagger(def, 0.7, 'shocked'); }
@@ -661,10 +791,23 @@ export class World {
     const o = sanitizeOutcome(raw);
     // a block (shield or weapon, parried or not) never costs the blocker stamina (user spec): guarding is the safe choice
     if (im.blockedBy && im.blockedBy !== 'none') o.defenderStamina = 0;
+    if (im.kind === 'projectile' && SPELL_IDS.includes(im.projectile?.id)) o.vitalityDamage *= 1 - Math.min(0.8, def.rawProfile?._resist ?? 0);   // netherite turns magic aside
+    if (isMMA(def.loadout) && im.kind === 'projectile' && SPELL_IDS.includes(im.projectile?.id)) o.vitalityDamage *= MMA.spellMul;
+    else if (isMMA(def.loadout) && im.kind === 'weapon' && im.zone && (!im.blockedBy || im.blockedBy === 'none') && this.punishing(att, def)) {
+      {
+        // double on whatever the blow bites: armour that holds takes twice the wear, flesh twice the damage
+        o.vitalityDamage *= MMA.punish.mul; att.punishUntil = -1;
+        for (const k of Object.keys(o.armorWear ?? {})) o.armorWear[k] *= MMA.punish.mul;
+        att.stats.punishes = (att.stats.punishes ?? 0) + 1;
+        this.log('punish', att, { target: def.id, damage: round(o.vitalityDamage, 10) }, `${att.id} makes ${def.id} pay — a sure hit for double ${o.vitalityDamage > 0 ? `damage (${round(o.vitalityDamage, 10)})` : 'armour wear'}`);
+      }
+    }
+    if (im.kind === 'weapon') this.masteryBefore(att, def, im, o);
     def.vitality = Math.max(0, def.vitality - o.vitalityDamage);
     def.stamina = Math.max(0, def.stamina - o.defenderStamina);
     att.stamina = Math.max(0, att.stamina - o.attackerStamina);
     att.stats.damageDealt += o.vitalityDamage;
+    if (this.t < (def.acidUntil ?? -1)) for (const k in o.armorWear ?? {}) o.armorWear[k] *= ELEMENTS.acid.wearMul;   // corroded plate gives
     for (const [slot, w] of Object.entries(o.armorWear ?? {})) {
       if (def.armorCondition[slot] === undefined || w <= 0) continue;
       const before = def.armorCondition[slot];
@@ -672,7 +815,7 @@ export class World {
       if (before > 0 && def.armorCondition[slot] === 0) this.log('armor_break', def, { slot }, `${def.id}'s ${slot} armor gives way`);
     }
     if (this.options.shieldBreak && o.shieldWear > 0 && !def.shieldBroken && im.blockedBy === 'shield') {
-      def.shieldCondition = Math.max(0, def.shieldCondition - o.shieldWear / (SHIELDS[def.loadout.shield].durability ?? 1));
+      def.shieldCondition = Math.max(0, def.shieldCondition - o.shieldWear / ((SHIELDS[def.loadout.shield].durability ?? 1) * (SHIELD_MATS[def.loadout.shieldMat]?.dur ?? 1)));
       if (def.shieldCondition === 0) {
         def.shieldBroken = true;
         this.log('shield_break', def, {}, `${def.id}'s shield splinters and falls away`);
@@ -694,12 +837,45 @@ export class World {
     if (o.knockdown) this.knockDown(def, o.note || im.kind);
     else if (o.defenderStagger > 0) this.enterStagger(def, o.defenderStagger, o.note || im.kind);
     if (o.attackerStagger > 0) this.enterStagger(att, o.attackerStagger * (im.parry ? WEAPONS[att.loadout.weapon].parriedMul ?? 1 : 1), im.parry ? 'parried' : 'recoil');
+    if (im.kind === 'weapon' && def.vitality > 0) this.masteryAfter(att, def, im, o);
     if (def.vitality <= 0 && def.state !== 'dead') {
       def.state = 'dead'; def.action = null; def.clinch = null;
       this.log('ko', def, { by: att.id }, `${def.id} is down for good — ${att.id} wins`);
       this.finish(att.id, 'ko');
     }
     return o;
+  }
+
+  // ---- weapon masteries (catalog MASTERIES) ------------------------------------------
+  // Before the damage lands: a sapped attacker hits weak, a vexing one hits hard, a grazing swing
+  // bites through a block, a cleaving one bites armour harder.
+  masteryBefore(att, def, im, o) {
+    const t = this.t, clean = im.zone && (!im.blockedBy || im.blockedBy === 'none');
+    if (t < (att.sapUntil ?? -1) && o.vitalityDamage > 0) { o.vitalityDamage *= MASTERIES.sap.mul; att.sapUntil = -1; }
+    if (clean && t < (att.vexUntil ?? -1) && o.vitalityDamage > 0) { o.vitalityDamage *= MASTERIES.vex.mul; att.vexUntil = -1; this.log('mastery', att, { mastery: 'vex', target: def.id }, `${att.id} follows through on the opening`); }
+    const m = WEAPONS[att.loadout.weapon]?.mastery;
+    if (m === 'graze' && im.blockedBy && im.blockedBy !== 'none' && !im.parry && o.vitalityDamage < MASTERIES.graze.chip) {
+      o.vitalityDamage = MASTERIES.graze.chip;
+      this.log('mastery', att, { mastery: 'graze', target: def.id }, `${att.id}'s swing grazes past the guard`);
+    }
+    if (m === 'cleave' && clean) for (const k of Object.keys(o.armorWear ?? {})) o.armorWear[k] *= MASTERIES.cleave.wear;
+  }
+  // After a clean hit: the weapon's trick on the struck fighter.
+  masteryAfter(att, def, im, o) {
+    const m = WEAPONS[att.loadout.weapon]?.mastery, t = this.t;
+    if (!m || !im.zone || (im.blockedBy && im.blockedBy !== 'none') || def.state === 'dead') return;
+    const say = (text) => this.log('mastery', att, { mastery: m, target: def.id }, text);
+    if (m === 'slow') { const fresh = !(t < (def.slowUntil ?? -1)); def.slowUntil = round(t + MASTERIES.slow.dur, 1e6); if (fresh) say(`${def.id} is hobbled`); }
+    else if (m === 'push') {
+      const away = norm(v(def.pos[0] - att.pos[0], 0, def.pos[2] - att.pos[2]));
+      def.vel = add(def.vel, scale(away, MASTERIES.push.shove * 80 / def.profile.mass)); def.lastKnockAt = t; say(`${att.id} drives ${def.id} back`);
+    } else if (m === 'topple' && def.state !== 'down' && (im.zone === 'legs' || def.balance < MASTERIES.topple.balance)) { say(`${att.id} topples ${def.id}`); this.knockDown(def, 'toppled'); }
+    else if (m === 'sap') def.sapUntil = round(t + MASTERIES.sap.dur, 1e6);
+    else if (m === 'vex') att.vexUntil = round(t + MASTERIES.vex.dur, 1e6);
+    else if (m === 'nick' && (im.damageType === 'cut' || im.damageType === 'pierce') && o.vitalityDamage > 0 && o.vitalityDamage < BLEED.min) {
+      def.bleedRate = Math.min(BLEED.cap, (def.bleedRate ?? 0) + MASTERIES.nick.bleed);
+      say(`${att.id} nicks ${def.id} open`);
+    }
   }
 
   impact(att, def, kind, extra, before) {
@@ -811,7 +987,7 @@ export class World {
       // Inside the striking zone the hit lands at full speed with the weapon's edge, point or head.
       // Nearer the hand it is the haft or the forte: a slow, blunt knock (the spacing lesson).
       // A long weapon swung while crowded only ever lands its haft, whatever part of it touches.
-      const haft = !!hitZone && ((first.frac ?? 1) < (weapon.strike?.[0] ?? 0) || a.cramped === 'long');
+      const haft = !!hitZone && !this.punishing(att, def) && ((first.frac ?? 1) < (weapon.strike?.[0] ?? 0) || a.cramped === 'long');
       const crampMul = a.cramped === 'long' ? 0.7 : a.cramped ? 0.8 : 1;
       const speed = (len(sub(cur.b, prev.b)) / DT) * crampMul * (haft ? 0.45 * Math.max(0.3, Math.min(1, first.frac / Math.max(0.01, weapon.strike[0]))) : 1);
       const parry = blockedBy !== 'none' && this.isParry(def, att);
@@ -838,7 +1014,7 @@ export class World {
         const res = { health: round(-o.vitalityDamage, 10), stamina: round(-o.defenderStamina, 10), stagger: round(o.defenderStagger, 100), shieldWear: round(o.shieldWear, 1000) };
         if (hitZone) {
           att.stats.hits++;
-          this.elementHit(att, def, haft, o);
+          this.elementHit(att, def, haft, o, hitZone);
           this.armorReply(att, def, o);
           if (haft) att.stats.haftHits++;
           this.log('hit', att, { target: def.id, zone: hitZone, style, height: a.height, damage: round(o.vitalityDamage, 10), speed: round(speed, 10), counter: a.kind === 'counter', haft, at: contactPoint, held: o.vitalityDamage === 0 && Object.values(o.armorWear ?? {}).some((x) => x > 0), element: att.loadout.element ?? 'none', ...res }, `${att.id} ${a.kind === 'counter' ? 'counters' : 'hits'} ${def.id}'s ${hitZone} with ${haft ? 'the haft (too close for the head)' : style.replace('_', ' ')} — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
@@ -853,6 +1029,7 @@ export class World {
       // MMA chokehold: a counter that lands up close takes the back and sinks the choke
       if (hitZone && a.kind === 'counter' && isMMA(att.loadout) && !this.over && att.state === 'action'
         && def.state !== 'dead' && def.state !== 'down' && len(sub(def.pos, att.pos)) <= MMA.chokeRange) {
+        if (isReachy(def.loadout) && this.rng.next() < MMA.stuff) { this.stuffChoke(att, def); return true; }
         this.startChoke(att, def);
         return true;
       }
@@ -934,6 +1111,39 @@ export class World {
     this.log('clinch', att, { target: def.id }, `${att.id} grabs ${def.id} — clinch`);
   }
 
+  // A long or two-handed weapon versus MMA: whoever wins free of the grappler (or stuffs the choke) gets a sure
+  // follow-up. The grappler is stunned, cannot slip, and the next clean weapon hit lands for double.
+  grantPunish(f, mma, why) {
+    f.punishUntil = round(this.t + MMA.punish.window, 1e6); f.punishOn = mma.id;
+    if (f.state === 'stagger') { f.state = 'idle'; f.stateT = 0; }
+    this.enterStagger(mma, MMA.punish.stun, why);
+    const away = norm(v(mma.pos[0] - f.pos[0], 0, mma.pos[2] - f.pos[2]));   // heaved off to the weapon's sweet spot
+    mma.vel = add(mma.vel, scale(away, 2.0)); mma.lastKnockAt = this.t;
+  }
+  // the guaranteed punish: a stunned grappler inside the weapon's reach is hit square in the body even if the
+  // swept line would have sailed over the hunch (the counter promised a sure hit, so it lands)
+  landPunish(att, def, a) {
+    a.contact = true;
+    const weapon = WEAPONS[att.loadout.weapon], style = a.style;
+    this.impact(att, def, 'weapon', {
+      weapon: bladeOf(weapon, att.loadout.blade), style, zone: 'torso', damageType: damageTypeFor(weapon, style), speed: 14, blockedBy: 'none', parry: false, haft: false,
+      counter: a.kind === 'counter', glancing: false, shieldCoverage: 0,
+    }, (o) => {
+      att.stats.hits++;
+      this.elementHit(att, def, false, o, 'torso');
+      this.armorReply(att, def, o);
+      this.log('hit', att, { target: def.id, zone: 'torso', style, height: a.height, damage: round(o.vitalityDamage, 10), speed: 14, counter: a.kind === 'counter', haft: false, element: att.loadout.element ?? 'none', health: round(-o.vitalityDamage, 10) },
+        `${att.id} lands the sure ${style.replace('_', ' ')} on ${def.id}'s torso — ${round(o.vitalityDamage, 10)} dmg${o.note ? ` (${o.note})` : ''}`);
+    });
+  }
+  punishing(att, def) { return this.t < (att.punishUntil ?? -1) && att.punishOn === def.id; }
+  stuffChoke(att, def) {
+    if (att.state === 'action') this.toRecovery(att, computePose(att));
+    def.stats.chokeStuffs = (def.stats.chokeStuffs ?? 0) + 1;
+    this.log('choke_stuff', def, { from: att.id }, `${def.id} stuffs ${att.id}'s choke with the ${WEAPONS[def.loadout.weapon].name.toLowerCase()} haft — the counter is on`);
+    this.grantPunish(def, att, 'choke stuffed');
+  }
+
   // MMA only: the counter landed up close, so the MMA fighter slips round behind and locks a choke.
   startChoke(att, def) {
     att.action = null; def.action = null;
@@ -967,7 +1177,8 @@ export class World {
     if (this.rng.next() < MMA.escape) {
       this.log('choke_escape', choked, { from: choker.id, tries: c.tries, held: round(c.t, 100) }, `${choked.id} escapes the chokehold (attempt ${c.tries})`);
       this.endClinch(choker, choked, true);
-      this.enterStagger(choker, 0.25, 'choke escaped');
+      if (isReachy(choked.loadout)) this.grantPunish(choked, choker, 'choke broken');
+      else this.enterStagger(choker, 0.25, 'choke escaped');
     } else {
       this.log('choke_hold', choker, { against: choked.id, tries: c.tries }, `${choked.id} fights the choke — ${choker.id} holds on (attempt ${c.tries} fails)`);
     }
@@ -1023,7 +1234,8 @@ export class World {
     } else {
       this.log('clinch_break', winner, { from: loser.id }, `${winner.id} breaks the clinch`);
       this.endClinch(r, b, true);
-      this.enterStagger(loser, 0.22, 'clinch break');
+      if (isMMA(loser.loadout) && isReachy(winner.loadout)) this.grantPunish(winner, loser, 'grapple broken');
+      else this.enterStagger(loser, 0.22, 'clinch break');
     }
   }
 
@@ -1105,7 +1317,7 @@ export class World {
     }
     for (const f of fs) {
       if (f.state === 'dead' || f.state === 'down') continue;
-      const rate = BASE.guard * f.profile.guardSpeedMul * (f.state === 'stagger' || f.state === 'clinch' ? 0.25 : 1) * DT;
+      const rate = BASE.guard * f.profile.guardSpeedMul * (f.loadout.shield === 'tower' && !f.shieldBroken ? SHIELDS.tower.guardMul ?? 1 : 1) * (f.state === 'stagger' || f.state === 'clinch' ? 0.25 : 1) * DT;
       const dh = f.guardTarget.h - f.guard.h, ds = f.guardTarget.s - f.guard.s;
       const d = Math.hypot(dh, ds);
       if (d <= rate) {
@@ -1139,6 +1351,8 @@ export class World {
           if (a.kind === 'drink') this.drink(f);
           else if (a.kind === 'shoot') { /* the shot left at the start of the active phase */ }
           else if (a.kind === 'roll') f.rollOpenUntil = this.t + a.durs.recovery + ROLL_OPENING;
+          else if (!a.contact && a.kind !== 'evade' && !a.mma && (a.kind === 'attack' || a.kind === 'counter') && this.punishing(f, this.other(f))
+            && len(sub(this.other(f).pos, f.pos)) <= (WEAPONS[f.loadout.weapon]?.length ?? 1) + 0.7) this.landPunish(f, this.other(f), a);
           else if (!a.contact && a.kind !== 'evade' && !a.mma) {
             const opp = this.other(f);
             if (a.kind === 'attack' || a.kind === 'counter') f.stats.whiffs++;
@@ -1174,6 +1388,7 @@ export class World {
       else if (k !== 'evade' && k !== 'slip' && k !== 'feint' && k !== 'drink' && k !== 'shoot') this.checkAuxContact(att, def, poses[i], poses[1 - i]);
     }
     this.stepProjectiles(poses, poses0);
+    this.stepZones();
     this.stepClinch();
 
     // 5. integrate, keep inside the circle, separate bodies, keep inside the circle again
@@ -1308,7 +1523,8 @@ export class World {
       walkPhase: f.walkPhase, weave: round(f.weave ?? 0, 1000), stepAmp: f.stepAmp, stepDir: [...f.stepDir], stamina: f.stamina, staminaMax: f.profile.staminaMax,
       vitality: f.vitality, counterUntil: f.counterUntil, rollOpenUntil: f.rollOpenUntil, heaveReadyAt: f.heaveReadyAt, skidUntil: f.skidUntil, clinch: f.clinch ? { ...f.clinch } : null,
       shieldRaise: f.shieldRaise, shieldWant: f.shieldWant, shieldBroken: f.shieldBroken, shieldCondition: f.shieldCondition, armorCondition: { ...f.armorCondition }, armorMax: { ...f.armorMax }, balance: f.balance, deflect: [...f.deflect],
-      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1), poisoned: this.t < (f.poisonUntil ?? -1),
+      burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1), poisoned: this.t < (f.poisonUntil ?? -1), corroded: this.t < (f.acidUntil ?? -1), rooted: this.t < (f.rootUntil ?? -1), slowed: this.t < (f.slowUntil ?? -1),
+      spells: [...f.spells], spellReadyIn: round(Math.max(0, (f.spellReadyAt ?? 0) - this.t), 10),
       potion: f.potion ? { ...f.potion, live: !!this.potionLive(f), left: this.potionLive(f) ? round(f.potion.until - this.t, 10) : 0 } : null,
     }));
   }

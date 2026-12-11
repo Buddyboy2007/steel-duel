@@ -23,14 +23,14 @@ const ZONE_SLOT = { head: ['head', 1], torso: ['torso', 1], arms: ['torso', 0.55
 //  stamina / power / exertion are per full set; a piece adds its body share of them.
 const MATERIALS = {
   leather:   { name: 'Leather',   color: '#7a4f2c', cost: 1, protect: { cut: 0.25, blunt: 0.20, pierce: 0.15 }, mass: 3,  move: 0.00, regen: 0.00, poise: 0.00, durability: 0.35, brittle: 1.0 },
-  emerald:   { name: 'Emerald',   color: '#1f9d55', cost: 2, protect: { cut: 0.42, blunt: 0.30, pierce: 0.36 }, mass: 4,  move: 0.015, regen: 0.02, poise: 0.03, durability: 1.0, brittle: 1.0 },   // light like leather, plainly better
+  emerald:   { name: 'Emerald',   color: '#1f9d55', cost: 2, protect: { cut: 0.42, blunt: 0.30, pierce: 0.36 }, mass: 4,  move: 0.015, regen: 0.02, poise: 0.03, durability: 1.0, brittle: 1.0, haste: 0.12 },   // light like leather, plainly better, and quick: haste (Claude, user request, flagged for Dot)
   sapphire:  { name: 'Sapphire',  color: '#2f5fc4', cost: 3, protect: { cut: 0.44, blunt: 0.28, pierce: 0.36 }, mass: 7,  move: 0.05, regen: 0.03, poise: 0.05, durability: 0.9, brittle: 1.1, stamina: 30 },
   iron:      { name: 'Iron',      color: '#8d949b', cost: 3, protect: { cut: 0.55, blunt: 0.35, pierce: 0.45 }, mass: 11, move: 0.08, regen: 0.08, poise: 0.10, durability: 1.0, brittle: 1.0 },
   bronze:    { name: 'Bronze',    color: '#a0683a', cost: 2, protect: { cut: 0.47, blunt: 0.33, pierce: 0.38 }, mass: 13, move: 0.095, regen: 0.07, poise: 0.20, durability: 0.75, brittle: 1.0 },
   gold:      { name: 'Gold',      color: '#c99a2e', cost: 1, protect: { cut: 0.38, blunt: 0.34, pierce: 0.30 }, mass: 16, move: 0.11, regen: 0.06, poise: 0.35, durability: 0.45, brittle: 1.0 },
   ruby:      { name: 'Ruby',      color: '#b3243a', cost: 4, protect: { cut: 0.64, blunt: 0.44, pierce: 0.55 }, mass: 10, move: 0.07, regen: 0.16, poise: 0.12, durability: 1.05, brittle: 1.2, power: 0.3, exertion: 0.4 },
   diamond:   { name: 'Diamond',   color: '#62c9cf', cost: 4, protect: { cut: 0.72, blunt: 0.22, pierce: 0.68 }, mass: 8,  move: 0.05, regen: 0.18, poise: 0.05, durability: 1.5, brittle: 2.4 },
-  netherite: { name: 'Netherite', color: '#3f3838', cost: 6, protect: { cut: 0.88, blunt: 0.78, pierce: 0.88 }, mass: 28, move: 0.48, regen: 0.24, poise: 0.45, durability: 1.6, brittle: 1.0, ward: true },
+  netherite: { name: 'Netherite', color: '#3f3838', cost: 6, protect: { cut: 0.88, blunt: 0.78, pierce: 0.88 }, mass: 28, move: 0.48, regen: 0.24, poise: 0.45, durability: 1.6, brittle: 1.0, ward: true, power: 0.2, resist: 0.4 },   // power + resist (magic) added by Claude on user request, flagged for Dot
   // added by Claude on user request (flagged for Dot): the special pieces. thorns / shock are read by the engine (world.armorReply)
   mithril:   { name: 'Mithril',   color: '#c8d4e6', cost: 5, protect: { cut: 0.66, blunt: 0.40, pierce: 0.60 }, mass: 5,  move: 0.03, regen: 0.06, poise: 0.06, durability: 1.2, brittle: 1.0 },   // light and strong, and dear
   briar:     { name: 'Briarwood', color: '#4f6b2a', cost: 3, protect: { cut: 0.40, blunt: 0.32, pierce: 0.34 }, mass: 8,  move: 0.05, regen: 0.05, poise: 0.08, durability: 0.85, brittle: 1.0, thorns: 0.5 },   // thorny: blows on it tear the striker's own armour
@@ -48,7 +48,7 @@ const ANCESTRY_MODS = {
 const ZONE_MULT = { head: 1.6, torso: 1.0, arms: 0.55, legs: 0.7 };
 
 function armorWeights(loadout) {
-  let move = 0, regen = 0, poise = 0, mass = 0, stamina = 0, power = 0, exertion = 0;
+  let move = 0, regen = 0, poise = 0, mass = 0, stamina = 0, power = 0, exertion = 0, haste = 0, resist = 0;
   for (const slot of SLOTS) {
     const m = MATERIALS[loadout.armor?.[slot]];
     if (!m) continue;
@@ -58,8 +58,9 @@ function armorWeights(loadout) {
     poise += m.poise * share;
     mass += m.mass * share * 2.2;
     stamina += (m.stamina ?? 0) * share; power += (m.power ?? 0) * share; exertion += (m.exertion ?? 0) * share;
+    haste += (m.haste ?? 0) * share; resist += (m.resist ?? 0) * share;
   }
-  return { move, regen, poise, mass, stamina, power, exertion };
+  return { move, regen, poise, mass, stamina, power, exertion, haste, resist };
 }
 
 function protectionAt(view, zone, damageType) {
@@ -113,9 +114,9 @@ const rules = {
     const torso = MATERIALS[loadout.armor?.torso];
     const carried = w.mass + s.mass;
     return {
-      moveSpeedMul: 1 - a.move - s.mass * 0.012,
+      moveSpeedMul: (1 - a.move - s.mass * 0.012) * (1 + a.haste),
       turnSpeedMul: 1 - a.move * 0.6 - carried * 0.01,
-      actionSpeedMul: 1 - (torso ? torso.move * 0.35 : 0) - Math.max(0, w.mass - 1.2) * 0.02,
+      actionSpeedMul: (1 - (torso ? torso.move * 0.35 : 0) - Math.max(0, w.mass - 1.2) * 0.02) * (1 + a.haste * 0.5),
       guardSpeedMul: 1 - (torso ? torso.move * 0.4 : 0) - carried * 0.03,
       staminaMax: 100 + a.stamina,
       mass: 75 + carried + a.mass,
@@ -124,6 +125,7 @@ const rules = {
       _regenMul: anc.regen,
       _power: a.power,         // ruby: extra damage dealt
       _exertion: a.exertion,   // ruby: extra stamina per action
+      _resist: a.resist,       // netherite: share of spell damage turned aside (read by the engine for spells and storms)
     };
   },
 

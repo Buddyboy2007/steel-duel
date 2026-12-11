@@ -13,7 +13,7 @@
 //         style: { id, name, blurb, own } | null   (how the fight engine pilots it; own = the AI's own pick),
 //         ancestry: {id,name}, inspiration: {id,name,period},
 //         weapon: { id, name, class, hands, reach, takesShield },
-//         shield: { id, name, class, raised, condition 0..1, broken } | null,
+//         shield: { id, name, facing, class, raised, condition 0..1, broken } | null,
 //         health: { cur, max }, stamina: { cur, max }, balance, state,
 //         armor: [ { slot, material, name, cur, max, broken } ], gear: { cost, budget },
 //         potion: { id, name, effect, color, blurb, by: 'engine'|'agent'|'forced', why, drunk, live, left } | null
@@ -30,7 +30,7 @@
 //
 // `seq` rises by one per published document and `wallTime` is stamped by the publisher; an overlay that
 // stops receiving new documents must say so rather than keep showing the last numbers.
-import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS, GEAR_BUDGET, classLabel, shieldClass, BLADES, ELEMENTS } from './catalog.js';
+import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS, GEAR_BUDGET, classLabel, shieldClass, BLADES, ELEMENTS, SHIELD_MATS } from './catalog.js';
 import { fighterView } from './world.js';
 import { stanceCard } from './stances.js';
 import { PERSONALITIES } from '../agents/reactive.js';
@@ -95,7 +95,7 @@ export function fighterFeed(color, side, match, snap, vanity, shades = null) {
     ancestry: { id: lo.ancestry, name: ANCESTRIES[lo.ancestry]?.name ?? lo.ancestry },
     inspiration: { id: lo.inspiration, name: INSPIRATIONS[lo.inspiration]?.name ?? lo.inspiration, period: INSPIRATIONS[lo.inspiration]?.period ?? '' },
     weapon: { id: w.id, name: forgedName(lo, vanity?.weapon?.name ?? w.name), base: w.name, blade: lo.blade ?? 'steel', element: lo.element ?? 'none', burning: !!snap.burning, chilled: !!snap.chilled, class: classLabel(w.id), hands: w.hands, reach: +(w.reachArm + w.length).toFixed(2), takesShield: w.hands === 1, stamina: staminaCost(match, side), skin: sk.weapon ?? null, range: weaponRange(w.id).cls },
-    shield: sh && sh.id !== 'none' ? { id: sh.id, name: vanity?.shield?.name ?? sh.name, class: shieldClass(sh.id), raised: +snap.shieldRaise.toFixed(2), condition: +((snap.shieldBroken ? 0 : snap.shieldCondition ?? 1).toFixed(2)), broken: !!snap.shieldBroken, skin: sk.shield ?? null } : null,
+    shield: sh && sh.id !== 'none' ? { id: sh.id, name: vanity?.shield?.name ?? ((lo.shieldMat && lo.shieldMat !== 'wood' ? SHIELD_MATS[lo.shieldMat]?.name + '-faced ' : '') + sh.name.toLowerCase()).replace(/^./, (c) => c.toUpperCase()), facing: lo.shieldMat ?? 'wood', class: shieldClass(sh.id), raised: +snap.shieldRaise.toFixed(2), condition: +((snap.shieldBroken ? 0 : snap.shieldCondition ?? 1).toFixed(2)), broken: !!snap.shieldBroken, skin: sk.shield ?? null } : null,
     health: { cur: r1(snap.vitality), max: 100 }, stamina: { cur: r1(snap.stamina), max: r1(snap.staminaMax) },
     balance: +snap.balance.toFixed(2), state: snap.state,
     armor, gear: { cost: lo.cost ?? null, budget: GEAR_BUDGET },

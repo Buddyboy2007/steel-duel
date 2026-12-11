@@ -307,7 +307,7 @@ export function computePose(f) {
   const W = (p) => bodyToWorld(f, p);
   const down = f.state === 'down' || f.state === 'dead';
   const J = {};
-  let wpCache = null, flaskOut = null;
+  let wpCache = null, flaskOut = null, leftFist = false;
 
   if (down) {
     // Lying on the back, feet toward where they were facing.
@@ -376,6 +376,7 @@ export function computePose(f) {
     J.hipR = W(lR.hip); J.kneeR = W(lR.knee); J.ankleR = W(lR.ankle);
 
     // Arms: right hand holds the weapon; left hand on the grip (2h), shield, or free.
+    const dk = drinkK(f);
     const wp = (wpCache = weaponPoseLocal(f));
     let handR = wp.hand, handL;
     const sp = shieldPoseLocal(f);
@@ -407,7 +408,16 @@ export function computePose(f) {
     else if (sp) handL = add(sp.center, v(0.04, 0, -0.06));
     else if (f.shieldBroken && weapon.id !== 'unarmed' && weapon.id !== 'knuckles') handL = add(wp.hand, scale(wp.dir, -0.11));   // shield gone: both hands on the grip
     else handL = v(-0.22, 1.12, 0.28);
-    const dk = drinkK(f);
+    // Bare fists (MMA, knuckles): both hands up, and the strikes alternate: every other blow is thrown with the left,
+    // the right coming back to guard the chin. The mirrored fist carries the 'weapon' segment, so the left hand hits.
+    const fists = weapon.id === 'unarmed' || weapon.id === 'knuckles';
+    const special = f.state === 'clinch' || (f.state === 'action' && ['shove', 'grapple', 'punch', 'shoot'].includes(a?.kind));
+    if (fists && !special && dk <= 0) {
+      const mir = (p) => v(-p[0], p[1], p[2]);
+      const swing = f.state === 'action' && (a?.kind === 'attack' || a?.kind === 'counter' || a?.kind === 'feint');
+      if (swing && (a.seq ?? 0) % 2 === 1) { leftFist = true; handL = mir(wp.hand); handR = v(0.13, 1.42, 0.26); }
+      else handL = swing ? v(-0.13, 1.42, 0.26) : mir(wp.hand);
+    }
     let flask = null;
     if (dk > 0) {
       // the free hand (or the left hand off a two-hander's grip) brings the flask up to the lips
@@ -424,8 +434,8 @@ export function computePose(f) {
 
   // Weapon in world space. The grip follows the (possibly IK-clamped) right hand.
   const wl = wpCache ?? weaponPoseLocal(f);
-  const wdir = dirToWorld(f.yaw, wl.dir);
-  const grip = down ? W(wl.hand) : J.handR;
+  const wdir = dirToWorld(f.yaw, leftFist ? v(-wl.dir[0], wl.dir[1], wl.dir[2]) : wl.dir);
+  const grip = down ? W(wl.hand) : leftFist ? J.handL : J.handR;
   const weaponSeg = { a: add(grip, scale(wdir, -(weapon.butt || 0))), b: add(grip, scale(wdir, weapon.length)), dir: wdir, grip };
 
   let shield = null;

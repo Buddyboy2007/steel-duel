@@ -26,29 +26,60 @@ export const WEAPON_CATEGORIES = {
   mace:    { name: 'Maces & hammers',   one: 'mace',         planned: false },
   polearm: { name: 'Spears & polearms', one: 'polearm',      planned: false },
   staff:   { name: 'Staves (melee)',    one: 'staff',        planned: false },
+  flail:   { name: 'Flails',            one: 'flail',        planned: false },
+  whip:    { name: 'Lashes',            one: 'lash',         planned: false },
+};
+
+// Weapon masteries: the one trick a weapon does on a clean hit (world.js applyMastery).
+export const MASTERIES = {
+  slow:   { name: 'Slow',   blurb: 'a clean hit hobbles the foe', dur: 1.6, moveMul: 0.7 },
+  push:   { name: 'Push',   blurb: 'a clean hit drives the foe back', shove: 3.2 },
+  topple: { name: 'Topple', blurb: 'knocks a reeling or leg-struck foe flat', balance: 0.45 },
+  sap:    { name: 'Sap',    blurb: "the struck foe's next hit lands weak", dur: 2.5, mul: 0.7 },
+  vex:    { name: 'Vex',    blurb: 'a hit sets up a stronger follow-up', dur: 2.5, mul: 1.25 },
+  graze:  { name: 'Graze',  blurb: 'even a blocked swing bites', chip: 1.5 },
+  nick:   { name: 'Nick',   blurb: 'every cut opens a wound', bleed: 0.25 },
+  cleave: { name: 'Cleave', blurb: 'bites armour harder', wear: 1.35 },
 };
 
 export const WEAPONS = {
-  dagger:    { id: 'dagger',    name: 'Hearth dagger', category: 'dagger',  hands: 1, length: 0.34, reachArm: 0.46, gripSpan: 0,    butt: 0,    mass: 0.5, windup: 0.18, recovery: 0.20, swingSpeed: 14,  damage: { pierce: 1.0, cut: 0.6, blunt: 0.1 }, armorBite: 0.30, cost: 1, look: 'blade' },
+  dagger:    { id: 'dagger',    name: 'Hearth dagger', category: 'dagger',  hands: 1, length: 0.34, reachArm: 0.46, gripSpan: 0,    butt: 0,    mass: 0.5, windup: 0.18, recovery: 0.20, swingSpeed: 14,  damage: { pierce: 1.0, cut: 0.6, blunt: 0.1 }, armorBite: 0.30, cost: 1, look: 'blade', mastery: 'nick', mastery: 'sap', mastery: 'cleave' },
   knuckles:  { id: 'knuckles',  name: 'Bound knuckles', category: 'fist',   hands: 1, length: 0.14, reachArm: 0.58, gripSpan: 0,    butt: 0,    mass: 0.5, windup: 0.20, recovery: 0.22, swingSpeed: 13,  damage: { blunt: 0.7, cut: 0.15 }, armorBite: 0.25, cost: 1, look: 'fist' },
   staff:     { id: 'staff',     name: 'Ash quarterstaff', category: 'staff', hands: 2, length: 1.55, reachArm: 0.40, gripSpan: 0.55, butt: 0.55, mass: 1.8, windup: 0.34, recovery: 0.34, swingSpeed: 11,  damage: { blunt: 0.9, pierce: 0.2 }, armorBite: 0.35, cost: 2, look: 'staff' },
   unarmed:   { id: 'unarmed',   name: 'MMA',   category: 'unarmed',          hands: 2, length: 0.10, reachArm: 0.58, gripSpan: 0,    butt: 0,    mass: 0.0, windup: 0.20, recovery: 0.22, swingSpeed: 13,  damage: { blunt: 0.35 }, armorBite: 0.0, cost: 0, look: 'fist' },
-  hatchet:   { id: 'hatchet',   name: 'Hatchet', category: 'axe',        hands: 1, length: 0.50, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 0.9, windup: 0.36, recovery: 0.38, swingSpeed: 10.5, damage: { cut: 0.85, blunt: 0.3 }, armorBite: 0.4, cost: 1, look: 'axe',
+  hatchet:   { id: 'hatchet',   name: 'Hatchet', category: 'axe',        hands: 1, length: 0.50, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 0.9, windup: 0.36, recovery: 0.38, swingSpeed: 10.5, damage: { cut: 0.85, blunt: 0.3 }, armorBite: 0.4, cost: 1, look: 'axe', mastery: 'nick',
                parryEase: 3, parriedMul: 1.8 },   // short, telegraphed chop: easy to read and parry, and a parried hatchet is left hanging
   sword:     { id: 'sword',     name: 'Arming sword', category: 'sword',   hands: 1, length: 0.92, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.2, windup: 0.30, recovery: 0.30, swingSpeed: 12,  damage: { cut: 1.0, pierce: 1.0, blunt: 0.25 }, armorBite: 0.25, cost: 2, look: 'blade' },
   axe:       { id: 'axe',       name: 'Bearded axe', category: 'axe',    hands: 1, length: 0.75, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.4, windup: 0.34, recovery: 0.34, swingSpeed: 11,  damage: { cut: 1.2, blunt: 0.4 }, armorBite: 0.55, cost: 2, look: 'axe' },
   mace:      { id: 'mace',      name: 'Flanged mace', category: 'mace',   hands: 1, length: 0.70, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.7, windup: 0.38, recovery: 0.36, swingSpeed: 10,  damage: { blunt: 1.15 }, armorBite: 0.8, cost: 2, look: 'mace' },
-  spear:     { id: 'spear',     name: 'Spear', category: 'polearm',          hands: 1, length: 1.45, reachArm: 0.40, gripSpan: 0,    butt: 0.45, mass: 1.5, windup: 0.30, recovery: 0.32, swingSpeed: 9,   damage: { pierce: 1.1, cut: 0.45, blunt: 0.3 }, armorBite: 0.5, cost: 2, look: 'spear' },
-  longsword: { id: 'longsword', name: 'Longsword', category: 'sword',      hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.16, butt: 0,    mass: 1.6, windup: 0.36, recovery: 0.34, swingSpeed: 11,  damage: { cut: 1.25, pierce: 1.2, blunt: 0.3 }, armorBite: 0.35, cost: 3, look: 'blade' },
-  greataxe:  { id: 'greataxe',  name: 'Dane axe', category: 'axe',       hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 2.6, windup: 0.48, recovery: 0.46, swingSpeed: 9,   damage: { cut: 1.6, blunt: 0.5 }, armorBite: 0.7, cost: 3, look: 'axe' },
-  maul:      { id: 'maul',      name: 'War maul', category: 'mace',       hands: 2, length: 1.05, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 3.4, windup: 0.52, recovery: 0.50, swingSpeed: 8,   damage: { blunt: 1.7 }, armorBite: 1.0, cost: 3, look: 'mace' },
+  spear:     { id: 'spear',     name: 'Spear', category: 'polearm',          hands: 1, length: 1.45, reachArm: 0.40, gripSpan: 0,    butt: 0.45, mass: 1.5, windup: 0.30, recovery: 0.32, swingSpeed: 9,   damage: { pierce: 1.1, cut: 0.45, blunt: 0.3 }, armorBite: 0.5, cost: 2, look: 'spear', mastery: 'push' },
+  longsword: { id: 'longsword', name: 'Longsword', category: 'sword',      hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.16, butt: 0,    mass: 1.6, windup: 0.36, recovery: 0.34, swingSpeed: 11,  damage: { cut: 1.25, pierce: 1.2, blunt: 0.3 }, armorBite: 0.35, cost: 3, look: 'blade', mastery: 'vex' },
+  greataxe:  { id: 'greataxe',  name: 'Dane axe', category: 'axe',       hands: 2, length: 1.15, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 2.6, windup: 0.48, recovery: 0.46, swingSpeed: 9,   damage: { cut: 1.6, blunt: 0.5 }, armorBite: 0.7, cost: 3, look: 'axe', mastery: 'cleave' },
+  maul:      { id: 'maul',      name: 'War maul', category: 'mace',       hands: 2, length: 1.05, reachArm: 0.42, gripSpan: 0.30, butt: 0.10, mass: 3.4, windup: 0.52, recovery: 0.50, swingSpeed: 8,   damage: { blunt: 1.7 }, armorBite: 1.0, cost: 3, look: 'mace', mastery: 'topple' },
   // more one-handed swords: curved cutters, a broad chopper, a long thruster and a short stabber
   cutlass:   { id: 'cutlass',   name: 'Cutlass', category: 'sword',        hands: 1, length: 0.74, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.1, windup: 0.27, recovery: 0.28, swingSpeed: 12.5, damage: { cut: 1.1, pierce: 0.55, blunt: 0.25 }, armorBite: 0.2, cost: 2, look: 'curved' },
-  sabre:     { id: 'sabre',     name: 'Horseman\'s sabre', category: 'sword', hands: 1, length: 0.88, reachArm: 0.45, gripSpan: 0, butt: 0,    mass: 1.0, windup: 0.27, recovery: 0.27, swingSpeed: 13,  damage: { cut: 1.05, pierce: 0.75, blunt: 0.2 }, armorBite: 0.18, cost: 2, look: 'curved' },
+  sabre:     { id: 'sabre',     name: 'Horseman\'s sabre', category: 'sword', hands: 1, length: 0.88, reachArm: 0.45, gripSpan: 0, butt: 0,    mass: 1.0, windup: 0.27, recovery: 0.27, swingSpeed: 13,  damage: { cut: 1.05, pierce: 0.75, blunt: 0.2 }, armorBite: 0.18, cost: 2, look: 'curved', mastery: 'vex' },
   falchion:  { id: 'falchion',  name: 'Falchion', category: 'sword',       hands: 1, length: 0.80, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.4, windup: 0.32, recovery: 0.32, swingSpeed: 11.5, damage: { cut: 1.2, pierce: 0.4, blunt: 0.4 }, armorBite: 0.3, cost: 2, look: 'falchion' },
-  rapier:    { id: 'rapier',    name: 'Rapier', category: 'sword',         hands: 1, length: 1.02, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.0, windup: 0.25, recovery: 0.28, swingSpeed: 12.5, damage: { pierce: 1.2, cut: 0.45, blunt: 0.15 }, armorBite: 0.22, cost: 2, look: 'rapier' },
+  rapier:    { id: 'rapier',    name: 'Rapier', category: 'sword',         hands: 1, length: 1.02, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.0, windup: 0.25, recovery: 0.28, swingSpeed: 12.5, damage: { pierce: 1.2, cut: 0.45, blunt: 0.15 }, armorBite: 0.22, cost: 2, look: 'rapier', mastery: 'vex' },
   gladius:   { id: 'gladius',   name: 'Short sword', category: 'sword',    hands: 1, length: 0.60, reachArm: 0.45, gripSpan: 0,    butt: 0,    mass: 1.0, windup: 0.24, recovery: 0.26, swingSpeed: 13,  damage: { pierce: 1.1, cut: 0.85, blunt: 0.2 }, armorBite: 0.27, cost: 2, look: 'blade' },
-  halberd:   { id: 'halberd',   name: 'Halberd', category: 'polearm',        hands: 2, length: 1.60, reachArm: 0.38, gripSpan: 0.50, butt: 0.30, mass: 3.0, windup: 0.44, recovery: 0.46, swingSpeed: 8.5, damage: { cut: 1.35, pierce: 1.2, blunt: 0.6 }, armorBite: 0.75, cost: 3, look: 'halberd' },
+  halberd:   { id: 'halberd',   name: 'Halberd', category: 'polearm',        hands: 2, length: 1.60, reachArm: 0.38, gripSpan: 0.50, butt: 0.30, mass: 3.0, windup: 0.44, recovery: 0.46, swingSpeed: 8.5, damage: { cut: 1.35, pierce: 1.2, blunt: 0.6 }, armorBite: 0.75, cost: 3, look: 'halberd', mastery: 'topple' },
+  // the armoury of old tabletop weapon types, each with our own name, look and a mastery (see MASTERIES)
+  club:       { id: 'club', name: "Knotted cudgel", category: 'mace', hands: 1, length: 0.62, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.0, windup: 0.28, recovery: 0.3, swingSpeed: 11.5, damage: { blunt: 0.85 }, armorBite: 0.45, cost: 1, look: 'club', mastery: 'slow' },
+  greatclub:  { id: 'greatclub', name: "Ironbark greatclub", category: 'mace', hands: 2, length: 1.05, reachArm: 0.42, gripSpan: 0.3, butt: 0.08, mass: 3.0, windup: 0.5, recovery: 0.48, swingSpeed: 8.5, damage: { blunt: 1.5 }, armorBite: 0.85, cost: 2, look: 'greatclub', mastery: 'push' },
+  lighthammer:{ id: 'lighthammer', name: "Tinker's hammer", category: 'mace', hands: 1, length: 0.44, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 0.8, windup: 0.22, recovery: 0.24, swingSpeed: 13, damage: { blunt: 0.8, pierce: 0.2 }, armorBite: 0.6, cost: 1, look: 'hammer', mastery: 'nick' },
+  warhammer:  { id: 'warhammer', name: "Runeface warhammer", category: 'mace', hands: 1, length: 0.72, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.8, windup: 0.38, recovery: 0.36, swingSpeed: 10, damage: { blunt: 1.2, pierce: 0.4 }, armorBite: 0.9, cost: 2, look: 'hammer', mastery: 'push' },
+  warpick:    { id: 'warpick', name: "Crowbeak pick", category: 'mace', hands: 1, length: 0.7, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.5, windup: 0.36, recovery: 0.36, swingSpeed: 10.5, damage: { pierce: 1.25, blunt: 0.3 }, armorBite: 1.0, cost: 2, look: 'pick', mastery: 'sap' },
+  morningstar:{ id: 'morningstar', name: "Thornstar", category: 'mace', hands: 1, length: 0.74, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.7, windup: 0.38, recovery: 0.36, swingSpeed: 10, damage: { blunt: 1.0, pierce: 0.6 }, armorBite: 0.75, cost: 2, look: 'morningstar', mastery: 'sap' },
+  flail:      { id: 'flail', name: "Chain flail", category: 'flail', hands: 1, length: 0.8, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.6, windup: 0.4, recovery: 0.4, swingSpeed: 10, damage: { blunt: 1.15 }, armorBite: 0.7, cost: 2, look: 'flail', mastery: 'graze' },
+  sickle:     { id: 'sickle', name: "Reaping sickle", category: 'sword', hands: 1, length: 0.46, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 0.6, windup: 0.2, recovery: 0.22, swingSpeed: 13.5, damage: { cut: 0.9, pierce: 0.3 }, armorBite: 0.25, cost: 1, look: 'sickle', mastery: 'nick' },
+  scimitar:   { id: 'scimitar', name: "Dune scimitar", category: 'sword', hands: 1, length: 0.82, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.1, windup: 0.25, recovery: 0.26, swingSpeed: 13, damage: { cut: 1.1, pierce: 0.4, blunt: 0.15 }, armorBite: 0.2, cost: 2, look: 'scimitar', mastery: 'nick' },
+  greatsword: { id: 'greatsword', name: "Kingsbane greatblade", category: 'sword', hands: 2, length: 1.32, reachArm: 0.42, gripSpan: 0.2, butt: 0, mass: 2.6, windup: 0.44, recovery: 0.42, swingSpeed: 9.5, damage: { cut: 1.5, pierce: 1.1, blunt: 0.45 }, armorBite: 0.45, cost: 3, look: 'greatsword', mastery: 'graze' },
+  glaive:     { id: 'glaive', name: "Moonreaver glaive", category: 'polearm', hands: 2, length: 1.62, reachArm: 0.38, gripSpan: 0.5, butt: 0.3, mass: 2.6, windup: 0.4, recovery: 0.42, swingSpeed: 9, damage: { cut: 1.45, pierce: 0.5, blunt: 0.4 }, armorBite: 0.5, cost: 3, look: 'glaive', mastery: 'graze' },
+  battleaxe:  { id: 'battleaxe', name: "Ridgeback battleaxe", category: 'axe', hands: 1, length: 0.82, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.8, windup: 0.38, recovery: 0.38, swingSpeed: 10.5, damage: { cut: 1.3, blunt: 0.5 }, armorBite: 0.6, cost: 2, look: 'battleaxe', mastery: 'topple' },
+  trident:    { id: 'trident', name: "Tidecaller trident", category: 'polearm', hands: 1, length: 1.4, reachArm: 0.4, gripSpan: 0, butt: 0.4, mass: 1.8, windup: 0.32, recovery: 0.34, swingSpeed: 9, damage: { pierce: 1.15, cut: 0.2, blunt: 0.3 }, armorBite: 0.45, cost: 2, look: 'trident', mastery: 'topple' },
+  whip:       { id: 'whip', name: "Barbed lash", category: 'whip', hands: 1, length: 1.5, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 0.7, windup: 0.3, recovery: 0.3, swingSpeed: 15, damage: { cut: 0.6, blunt: 0.2 }, armorBite: 0.05, cost: 1, look: 'whip', mastery: 'slow' },
+  pike:       { id: 'pike', name: "Wallbreaker pike", category: 'polearm', hands: 2, length: 1.95, reachArm: 0.36, gripSpan: 0.6, butt: 0.2, mass: 3.2, windup: 0.46, recovery: 0.48, swingSpeed: 8, damage: { pierce: 1.35, blunt: 0.3 }, armorBite: 0.6, cost: 3, look: 'pike', mastery: 'push' },
+  handlance:  { id: 'handlance', name: "Hand-lance", category: 'polearm', hands: 1, length: 1.15, reachArm: 0.42, gripSpan: 0, butt: 0.3, mass: 1.0, windup: 0.24, recovery: 0.26, swingSpeed: 11, damage: { pierce: 1.0, cut: 0.3 }, armorBite: 0.4, cost: 1, look: 'handlance', mastery: 'slow' },
 };
 
 // The striking part of each weapon, as fractions of its length from the hand (0) to the tip (1).
@@ -60,6 +91,9 @@ export const STRIKE = {
   hatchet: [0.72, 1], axe: [0.74, 1], greataxe: [0.76, 1], mace: [0.74, 1], maul: [0.78, 1],
   sword: [0.35, 1], longsword: [0.3, 1], spear: [0.82, 1], halberd: [0.7, 1],
   cutlass: [0.35, 1], sabre: [0.35, 1], falchion: [0.45, 1], rapier: [0.4, 1], gladius: [0.3, 1],
+  club: [0.6, 1], greatclub: [0.65, 1], lighthammer: [0.78, 1], warhammer: [0.8, 1], warpick: [0.8, 1], morningstar: [0.78, 1],
+  flail: [0.7, 1], sickle: [0.45, 1], scimitar: [0.35, 1], greatsword: [0.3, 1], glaive: [0.7, 1], battleaxe: [0.74, 1],
+  trident: [0.82, 1], whip: [0.6, 1], pike: [0.86, 1], handlance: [0.8, 1],
 };
 for (const [id, z] of Object.entries(STRIKE)) WEAPONS[id].strike = z;
 
@@ -105,7 +139,7 @@ export const SHIELDS = {
   round:   { id: 'round',   name: 'Round shield',  radius: 0.40, mass: 4.0, cost: 2, look: 'round', durability: 1.0 },
   heater:  { id: 'heater',  name: 'Heater shield', radius: 0.30, mass: 3.2, cost: 2, look: 'heater', durability: 1.2 },
   // knee to crown: always up (fixed), so it guards the legs and head without a raise. Heavy and slow to move with.
-  tower:   { id: 'tower',   name: 'Tower shield',  radius: 0.72, mass: 12.0, cost: 4, look: 'tower', durability: 5.2, fixed: true },
+  tower:   { id: 'tower',   name: 'Tower shield',  radius: 0.72, mass: 12.0, cost: 4, look: 'tower', durability: 5.2, fixed: true, guardMul: 1.2 },   // guardMul: its bearer's guard moves 20% faster than the weight alone allows
 };
 
 // Fantasy ancestry. Same body size, colliders and base stats for everyone: the look is
@@ -143,6 +177,37 @@ export const ELEMENTS = {
   thorns:{ id: 'thorns', name: 'Thorned', status: 'rend', rend: 0.7, glow: '#7fbf3a' },
   // venom: a blow that reaches flesh poisons; health ticks away for a while (armour first, like fire)
   venom: { id: 'venom', name: 'Venomous', status: 'poison', dur: 5, poisonPerSec: 0.9, glow: '#9be04a' },
+  // acid: a blow that lands at all leaves the target corroded for a while: every hit wears their armour harder,
+  // and whatever bare skin it reached smarts a little
+  acid:  { id: 'acid',  name: 'Acidic',   status: 'corrode', dur: 4, wearMul: 1.6, perSec: 0.5, glow: '#d8f040' },
+  // vine: a blow that reaches bare flesh (no armour on that part, or the piece broken) wraps it in vines: rooted,
+  // the target cannot move a step (no walking, sidestep or roll) until they tear free
+  vine:  { id: 'vine',  name: 'Vine',     status: 'root', dur: 1.6, glow: '#4f9a3a' },
+  // dark flame: a black-violet fire that clings longer and burns hotter than the plain kind. Only a full set of
+  // netherite armour wakes it (see NETHER), never an ordinary pick.
+  darkflame: { id: 'darkflame', name: 'Dark flame', status: 'burn', dur: 3.2, burnPerSec: 2.0, glow: '#9b3dff', forgedOnly: true },
+};
+// A full set of netherite (every armour slot) enchants whatever weapon its wearer carries: the weapon is forced
+// to one of these, chosen by the weapon itself so the same pick always wakes the same element.
+export const NETHER = { elements: ['acid', 'darkflame', 'frost'] };
+export const fullSet = (armor, mat) => { const v = Object.values(armor ?? {}); return v.length > 0 && v.every((m) => m === mat); };
+export function netherElement(weapon) {
+  let h = 0; for (const ch of String(weapon)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return NETHER.elements[h % NETHER.elements.length];
+}
+// A shield's facing. Plain wood is the default; a metal facing makes the shield last longer under blows
+// (dur multiplies its durability). Engine-only, like a blade: the rules never see it.
+export const SHIELD_MATS = {
+  wood:      { id: 'wood',      name: 'Wood',      dur: 1.0 },
+  bronze:    { id: 'bronze',    name: 'Bronze',    dur: 1.15 },
+  iron:      { id: 'iron',      name: 'Iron',      dur: 1.3 },
+  gold:      { id: 'gold',      name: 'Gold',      dur: 0.9 },
+  emerald:   { id: 'emerald',   name: 'Emerald',   dur: 1.25 },
+  sapphire:  { id: 'sapphire',  name: 'Sapphire',  dur: 1.3 },
+  ruby:      { id: 'ruby',      name: 'Ruby',      dur: 1.4 },
+  mithril:   { id: 'mithril',   name: 'Mithril',   dur: 1.55 },
+  diamond:   { id: 'diamond',   name: 'Diamond',   dur: 1.7 },
+  netherite: { id: 'netherite', name: 'Netherite', dur: 2.0 },
 };
 // what a poisoned body loses (venom weapons and the bio spell share it)
 export const POISON = { dur: 5, perSec: 0.9 };
@@ -155,14 +220,18 @@ export const POISON = { dur: 5, perSec: 0.9 };
 //   windup / recovery seconds, effect: what a clean body hit does on top of the damage.
 export const RANGED_MIN = 3.5;   // metres apart: well beyond the longest weapon's reach (~2.5 m)
 export const RANGED = {
-  fireball:  { id: 'fireball', magic: true,  name: 'Fireball',  speed: 13, drop: 0,   dmg: { blunt: 0.55 }, mass: 0.6, windup: 0.5,  recovery: 0.45, radius: 0.13, effect: 'burn',   color: '#ff7a1a', blurb: 'Slow ball of fire; sets the target burning.' },
-  iceball:   { id: 'iceball', magic: true,   name: 'Iceball',   speed: 14, drop: 0,   dmg: { blunt: 0.6 },  mass: 0.8, windup: 0.5,  recovery: 0.45, radius: 0.12, effect: 'chill',  color: '#9fe2ff', blurb: 'Packed frost; chills the target, slowing feet and swings.' },
-  lightning: { id: 'lightning', magic: true, name: 'Lightning', speed: 40, drop: 0,   dmg: { blunt: 0.45 }, mass: 0.2, windup: 0.6,  recovery: 0.5,  radius: 0.08, effect: 'shock',  color: '#d8d0ff', blurb: 'A bolt that is nearly instant; locks the target up for a moment.' },
+  fireball:  { id: 'fireball', magic: true,  name: 'Fireball',  speed: 12, drop: 0,   dmg: { blunt: 0.6 },  mass: 0.7, windup: 0.5,  recovery: 0.45, radius: 0.22, effect: 'burn',   color: '#ff7a1a', blurb: 'A medium ball of fire; whatever it hits catches fire, armour or not.' },
+  iceball:   { id: 'iceball', magic: true,   name: 'Ice Shard', speed: 30, drop: 0,   dmg: { pierce: 0.45 }, mass: 0.3, windup: 0.35, recovery: 0.35, radius: 0.065, effect: 'freeze', color: '#9fe2ff', blurb: 'A small, fast shard of ice; freezes the target solid for a moment, then chills.' },
+  // AREA spells (area: {...}) fly nothing: they land on the ground and hurt ANYONE inside, the caster included.
+  lightning: { id: 'lightning', magic: true, name: 'Thunderstorm', area: { kind: 'storm', r: 2.6, dur: 3.2, every: 0.32, strike: 0.9, aim: 0.45, dmg: 5, stun: 0.35 }, speed: 0, drop: 0, dmg: { blunt: 0 }, mass: 0, windup: 0.7, recovery: 0.5, radius: 0, effect: 'shock', color: '#d8d0ff', blurb: 'A giant storm over the target: bolts rain down for 3 s, each one that strikes a fighter stuns and costs 5 health.' },
+  blizzard:  { id: 'blizzard', magic: true,  name: 'Blizzard',  area: { kind: 'blizzard', r: 2.4, dur: 4, perSec: 1.6 }, speed: 0, drop: 0, dmg: { blunt: 0 }, mass: 0, windup: 0.6, recovery: 0.5, radius: 0, effect: 'chill', color: '#e4f6ff', blurb: 'A howling patch of snow for 4 s: anyone inside is chilled and loses health.' },
+  eruption:  { id: 'eruption', magic: true,  name: 'Eruption',  area: { kind: 'eruption', r: 1.5, delay: 1.0, dmg: 12 }, speed: 0, drop: 0, dmg: { blunt: 0 }, mass: 0, windup: 0.5, recovery: 0.5, radius: 0, effect: 'burn', color: '#ff4a12', blurb: 'The ground glows where they stand, then bursts into a fire geyser a second later: 12 health, set alight, thrown off their feet. Step off the glow.' },
+  mend:      { id: 'mend',     magic: true,  name: 'Mend',      area: { kind: 'mend', heal: 14, dur: 3 }, self: true, speed: 0, drop: 0, dmg: { blunt: 0 }, mass: 0, windup: 0.6, recovery: 0.4, radius: 0, effect: 'none', color: '#9affb0', blurb: 'A healing glow on the caster: 14 health back over 3 s.' },
   // the wider spellbook, after the old court-mage schools: each one a single cast object, like the three above
   hail:      { id: 'hail',  magic: true, look: 'ice',  name: 'Hail',      speed: 20, drop: 5,   dmg: { pierce: 0.55 }, mass: 0.5, windup: 0.55, recovery: 0.45, radius: 0.1,  effect: 'hail',  color: '#cfefff', blurb: 'A lobbed fist of jagged ice; chills and rocks the target.' },
   aero:      { id: 'aero',  magic: true, look: 'orb',  name: 'Aero',      speed: 22, drop: 0,   dmg: { blunt: 0.35 }, mass: 0.3, windup: 0.4,  recovery: 0.4,  radius: 0.16, effect: 'push',  color: '#9ff0c8', blurb: 'A spinning gale; light damage, but blows the target well back.' },
   bio:       { id: 'bio',   magic: true, look: 'orb',  name: 'Bio',       speed: 12, drop: 0,   dmg: { blunt: 0.3 },  mass: 0.3, windup: 0.5,  recovery: 0.45, radius: 0.13, effect: 'poison', color: '#8fd14a', blurb: 'A sickly green cloud; once it reaches flesh, poison eats at health for a while.' },
-  quake:     { id: 'quake', magic: true, look: 'rock', name: 'Quake',     speed: 15, drop: 0,   dmg: { blunt: 0.7 },  mass: 1.4, windup: 0.7,  recovery: 0.6,  radius: 0.15, effect: 'quake', color: '#a07a4a', blurb: 'A rolling boulder of earth; staggers hard and drains stamina.' },
+  quake:     { id: 'quake', magic: true, name: 'Quake', area: { kind: 'wave', speed: 7, reach: 8, band: 0.55, dmg: 6 }, speed: 0, drop: 0, dmg: { blunt: 0 }, mass: 0, windup: 0.7, recovery: 0.6, radius: 0, effect: 'quake', color: '#a07a4a', blurb: 'The caster stamps and a shockwave rolls out across the sand: 6 health, a hard stagger and lost stamina. Roll over it.' },
   holy:      { id: 'holy',  magic: true, look: 'orb',  name: 'Holy',      speed: 16, drop: 0,   dmg: { blunt: 0.95 }, mass: 0.4, windup: 0.8,  recovery: 0.6,  radius: 0.12, effect: 'none',  color: '#fff6d0', blurb: 'Pure white light; no tricks, the hardest-hitting spell of all.' },
   meteor:    { id: 'meteor', magic: true, look: 'meteor', name: 'Meteor', speed: 11, drop: 0,   dmg: { blunt: 0.85 }, mass: 2.0, windup: 1.0,  recovery: 0.8,  radius: 0.2,  effect: 'knockdown', color: '#ff5a2a', blurb: 'A burning rock, slow to call and slow to fly; whatever it hits goes down.' },
   drain:     { id: 'drain', magic: true, look: 'orb',  name: 'Drain',     speed: 14, drop: 0,   dmg: { blunt: 0.45 }, mass: 0.2, windup: 0.5,  recovery: 0.45, radius: 0.1,  effect: 'drain', color: '#c04aa0', blurb: 'Steals life: half of any health it takes flows back to the caster.' },
@@ -172,12 +241,13 @@ export const RANGED = {
 };
 export const RANGED_IDS = Object.keys(RANGED).filter((k) => !RANGED[k].magic);   // the weapon picks
 export const SPELL_IDS = Object.keys(RANGED).filter((k) => RANGED[k].magic);
-export const SPELL = { gap: 12 };   // seconds between casts at the least
+export const SPELL = { gap: 10, first: 3, book: 3 };   // seconds between casts at the least; first cast after `first` s; `book` spells picked per round
+export const isArea = (id) => !!RANGED[id]?.area;
 // a fighter's spell: picked outright, or a magic ranged pick from older loadouts, else it follows the blade's element
 export function spellOf(loadout) {
   if (RANGED[loadout?.spell]?.magic) return loadout.spell;
   if (RANGED[loadout?.ranged]?.magic) return loadout.ranged;
-  return { fire: 'fireball', frost: 'iceball', storm: 'lightning', venom: 'bio', thorns: 'quake' }[loadout?.element] ?? 'lightning';
+  return { fire: 'fireball', frost: 'iceball', storm: 'lightning', venom: 'bio', thorns: 'quake', acid: 'bio', vine: 'quake' }[loadout?.element] ?? 'lightning';
 }
 
 export function bladeOf(weapon, blade) {
@@ -253,6 +323,7 @@ export function validateLoadout(loadout, rules) {
   if (!w) errors.push(`unknown weapon "${loadout?.weapon}" (melee only: ${Object.keys(WEAPONS).join(', ')})`);
   const s = SHIELDS[loadout?.shield ?? 'none'];
   if (!s) errors.push(`unknown shield "${loadout?.shield}"`);
+  if (loadout?.shieldMat && loadout.shieldMat !== 'none' && !SHIELD_MATS[loadout.shieldMat]) errors.push(`unknown shield facing "${loadout.shieldMat}" (${Object.keys(SHIELD_MATS).join(', ')})`);
   if (w && s && s.id !== 'none' && w.hands === 2) errors.push(`${w.name} is two-handed: no shield allowed`);
   if (loadout?.stance != null && w && s) {
     if (!STANCES[loadout.stance]) errors.push(`unknown stance "${loadout.stance}" (${Object.keys(STANCES).join(', ')})`);
@@ -272,14 +343,16 @@ export function normalizeLoadout(loadout, rules) {
   for (const slot of rules.armorSlots) armor[slot] = loadout?.armor?.[slot] ?? null;
   return {
     ancestry: loadout.ancestry ?? 'human', inspiration: loadout.inspiration ?? 'anglosaxon',
-    weapon: loadout.weapon, blade: loadout.blade ?? 'steel', element: loadout.element ?? 'none', ranged: (loadout.shield ?? 'none') !== 'none' ? 'none' : RANGED[loadout.ranged] && !RANGED[loadout.ranged].magic ? loadout.ranged : 'arrow', spell: spellOf(loadout), shield: loadout.shield ?? 'none', armor,
+    weapon: loadout.weapon, blade: loadout.blade ?? 'steel',
+    element: loadout.weapon !== 'unarmed' && fullSet(armor, 'netherite') ? netherElement(loadout.weapon) : loadout.element === 'darkflame' ? 'none' : loadout.element ?? 'none',
+    shieldMat: (loadout.shield ?? 'none') === 'none' ? 'none' : SHIELD_MATS[loadout.shieldMat] ? loadout.shieldMat : 'wood', ranged: (loadout.shield ?? 'none') !== 'none' ? 'none' : RANGED[loadout.ranged] && !RANGED[loadout.ranged].magic ? loadout.ranged : 'arrow', spell: spellOf(loadout), shield: loadout.shield ?? 'none', armor,
     stance: resolveStance(loadout.stance ?? null, { weapon: loadout.weapon, shield: loadout.shield ?? 'none' }),
   };
 }
 
 // The part of a loadout the rules may see: never the historical inspiration.
 export function rulesLoadout(loadout) {
-  const { inspiration, stance, element, ranged, spell, ...rest } = loadout;   // stance shapes the pose and element is a sim status, never the numbers
+  const { inspiration, stance, element, ranged, spell, shieldMat, ...rest } = loadout;   // stance shapes the pose and element is a sim status, never the numbers
   return rest;
 }
 
@@ -332,7 +405,12 @@ export function weaponTable(rules) {
 //  - and only MMA has the chokehold: an MMA counter that lands up close (inside MMA.chokeRange) takes the back
 //    and chokes, draining MMA.chokeDrain health a second until the foe escapes. Every escape attempt is a coin
 //    flip (MMA.escape = 0.5), one attempt every MMA.tryGap seconds.
-export const MMA = { dodge: 0.7, speed: 5, clinch: 0.35, hobble: { dur: 2.5, moveMul: 0.75 }, chokeRange: 1.3, chokeDrain: 5, chokeStamina: 6, escape: 0.5, tryGap: 0.9, escapeCost: 5 };
+export const MMA = { dodge: 0.7, speed: 5, clinch: 0.35, hobble: { dur: 2.5, moveMul: 0.75 }, chokeRange: 1.3, chokeDrain: 5, chokeStamina: 6, escape: 0.5, tryGap: 0.9, escapeCost: 5,
+  // the counters to MMA (user spec): spells hit it hard and cannot be slipped; a long or two-handed weapon that breaks
+  // free of a grapple, or stuffs a choke, gets a sure follow-up: the grappler is stunned, cannot slip it, and it lands double
+  spellMul: 1.75, punish: { window: 2.6, stun: 2.3, mul: 2 }, stuff: 0.6 };
+// long or two-handed (a real weapon, not fists): the class that answers MMA's grappling
+export const isReachy = (lo) => { const w = WEAPONS[lo?.weapon]; return !!w && w.category !== 'unarmed' && w.look !== 'fist' && (w.hands === 2 || w.length >= 1.2); };
 export const isMMA = (lo) => lo?.weapon === 'unarmed' && (lo.shield ?? 'none') === 'none';
 // the lightest real weapon (by mass, then quickest windup): the yardstick MMA's hands are 5x faster than
 export const LIGHTEST_WEAPON = Object.values(WEAPONS).filter((w) => w.id !== 'unarmed').sort((a, b) => a.mass - b.mass || a.windup - b.windup)[0].id;

@@ -3,8 +3,8 @@
 // actions. Its personality only weights the choices; everything it does is driven
 // by what the other fighter is doing. All randomness is seeded.
 import { makeRng } from '../sim/rng.js';
-import { clamp } from '../sim/math.js';
-import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, SPELL_IDS, RANGED, RANGED_MIN, weaponRange } from '../sim/catalog.js';
+import { clamp, toLocal } from '../sim/math.js';
+import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, SPELL_IDS, RANGED, RANGED_MIN, weaponRange, SHIELD_MATS } from '../sim/catalog.js';
 import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
 import { canDrink } from '../sim/potions.js';
 
@@ -104,7 +104,7 @@ const STANCE_TASTE = {
   fencer:  { gate: 0.55, plow: 0.5, hip: 0.5, ox: 0.4, longpoint: 0.5, hanging: 0.3, highfists: 0.5, brawler: 0.2 },
 };
 const HEAVY = new Set(['axe', 'greataxe', 'maul', 'mace', 'hatchet']);
-const POLES = new Set(['spear', 'halberd', 'staff']);
+const POLES = new Set(['spear', 'halberd', 'staff', 'glaive', 'trident', 'pike', 'handlance']);
 function stanceGearTaste(weapon, shield, id) {
   let b = 0;
   if (HEAVY.has(weapon)) b += { roof: 0.3, tail: 0.2, hip: 0.1 }[id] ?? 0;
@@ -117,11 +117,15 @@ function stanceGearTaste(weapon, shield, id) {
 
 export function createReactiveAgent({ seed = 1, name = 'Reactive', personality = 'duelist', identity = null, build = null } = {}) {
   const P = styleOf(personality);
+  const base = { ...P, zoneCare: 0 };   // where my temperament started, before any lessons
+  const learned = {}, reviews = [];
+  P.zoneCare = 0;
   const rng = makeRng(seed);
   const stanceRng = makeRng((seed ^ 0x57a4ce) >>> 0);
   const potionRng = makeRng((seed ^ 0x9071f) >>> 0);
   const shotRng = makeRng((seed ^ 0x5407) >>> 0);       // ranged choices draw here, so fights without shots keep their dice   // its own stream, so the flask pick never shifts the fight's dice
   const potionLog = [];                                // flasks picked in earlier rounds (survives reset)
+  const spellLog = [];                                 // spellbooks picked in earlier rounds
   let mem;
 
   const resetMemory = () => {
@@ -219,6 +223,22 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       hatchet: { diag_r: 0.2, horizontal_r: 0.12, overhead: 0.1, diag_l: 0.1, horizontal_l: 0.0, thrust: -0.5 },
       spear: { thrust: 0.3, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.05 },
       halberd: { thrust: 0.2, overhead: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05 },
+      club: { overhead: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.3 },
+      greatclub: { overhead: 0.25, diag_r: 0.15, horizontal_r: 0.15, diag_l: 0.1, horizontal_l: 0.05, thrust: -0.25 },
+      lighthammer: { overhead: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.05, horizontal_l: 0.0, thrust: -0.3 },
+      warhammer: { overhead: 0.25, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.05, horizontal_l: 0.0, thrust: -0.3 },
+      warpick: { overhead: 0.3, diag_r: 0.15, diag_l: 0.1, horizontal_r: 0.0, horizontal_l: -0.05, thrust: -0.4 },
+      morningstar: { overhead: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.05, thrust: -0.3 },
+      flail: { overhead: 0.3, diag_r: 0.15, horizontal_r: 0.15, diag_l: 0.1, horizontal_l: 0.05, thrust: -0.6 },
+      sickle: { horizontal_r: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_l: 0.1, overhead: 0.0, thrust: -0.3 },
+      scimitar: { diag_r: 0.22, horizontal_r: 0.15, diag_l: 0.15, horizontal_l: 0.05, overhead: 0.05, thrust: -0.1 },
+      greatsword: { overhead: 0.2, diag_r: 0.2, horizontal_r: 0.15, diag_l: 0.1, horizontal_l: 0.05, thrust: 0.05 },
+      glaive: { horizontal_r: 0.2, diag_r: 0.2, overhead: 0.15, diag_l: 0.1, horizontal_l: 0.1, thrust: 0.0 },
+      battleaxe: { overhead: 0.2, diag_r: 0.2, diag_l: 0.1, horizontal_r: 0.1, horizontal_l: 0.0, thrust: -0.4 },
+      trident: { thrust: 0.32, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.05 },
+      whip: { horizontal_r: 0.2, diag_r: 0.2, overhead: 0.15, diag_l: 0.1, horizontal_l: 0.1, thrust: -0.6 },
+      pike: { thrust: 0.4, diag_r: -0.1, diag_l: -0.1, horizontal_r: -0.15, horizontal_l: -0.15, overhead: 0.0 },
+      handlance: { thrust: 0.32, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.0 },
       unarmed: { thrust: 0.25, horizontal_r: 0.1, horizontal_l: 0.1, overhead: -0.3, diag_r: 0.0, diag_l: 0.0 },
     }[weapon.id] ?? {};
     let v = t[line.style] ?? 0;
@@ -255,9 +275,9 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   }
 
   const WEAPON_PREFS = {
-    duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword', 'sabre', 'gladius'],
-    bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe'],
-    fencer: ['sword', 'spear', 'longsword', 'hatchet', 'rapier', 'sabre'],
+    duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword', 'sabre', 'gladius', 'scimitar', 'battleaxe', 'sickle', 'warpick', 'trident', 'handlance'],
+    bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe', 'greatclub', 'greatsword', 'warhammer', 'morningstar', 'flail', 'club', 'pike'],
+    fencer: ['sword', 'spear', 'longsword', 'hatchet', 'rapier', 'sabre', 'glaive', 'whip', 'lighthammer', 'scimitar', 'pike'],
   };
 
   // Pick ancestry, inspiration and loadout from the published rules and the shared gear budget.
@@ -366,17 +386,22 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const METALS = ['steel', 'iron', 'bronze', 'gold', 'emerald', 'sapphire', 'ruby', 'diamond', 'netherite', 'mithril', 'briar', 'stormsteel', 'bone'];
     const wanted = force.blade ?? build?.blade ?? (mostWorn && gearRng.next() < 0.6 ? mostWorn : METALS[Math.floor(gearRng.next() * METALS.length)]);
     const blade = weapon === 'unarmed' ? 'steel' : BLADES[wanted] && (!BLADES[wanted].edgedOnly || edgedWeapon) ? wanted : 'steel';
-    // about two fighters in five carry an enchanted weapon: flaming, frost, storm (stuns), thorned (rends armour) or venomous
+    // about half the fighters carry an enchanted weapon: flaming, frost, electric (stuns), thorned (rends armour),
+    // poison, acid (eats armour) or vine (roots a bare-skinned target in place)
     const er = gearRng.next();
-    const ENCH = ['fire', 'frost', 'storm', 'thorns', 'venom'];
-    const element = force.element ?? build?.element ?? (weapon === 'unarmed' || er >= 0.4 ? 'none' : ENCH[Math.floor(er / 0.08)]);
+    const ENCH = ['fire', 'frost', 'storm', 'thorns', 'venom', 'acid', 'vine'];
+    const element = force.element ?? build?.element ?? (weapon === 'unarmed' || er >= 0.49 ? 'none' : ENCH[Math.floor(er / 0.07)]);
     // a shield OR a ranged weapon beside the melee one, never both: no shield means a bow, crossbow or revolver,
     // from its own stream so it never shifts the rest of the draw
     const rangedRng = makeRng((seed ^ 0x5a7e) >>> 0);
     const ranged = shield !== 'none' ? 'none' : force.ranged ?? build?.ranged ?? RANGED_IDS[Math.floor(rangedRng.next() * RANGED_IDS.length)];
     // the spell kept for when the shield breaks: any page of the spellbook, from its own stream
     const spell = force.spell ?? build?.spell ?? SPELL_IDS[Math.floor(makeRng((seed ^ 0x5be1) >>> 0).next() * SPELL_IDS.length)];
-    return { ancestry, inspiration, weapon, blade, element, ranged, spell, shield, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
+    // a shield's facing: usually the metal the corner wears most, else any facing, from its own stream
+    const FACINGS = Object.keys(SHIELD_MATS), facRng = makeRng((seed ^ 0x51d3) >>> 0);
+    const shieldMat = shield === 'none' ? 'none' : force.shieldMat ?? build?.shieldMat
+      ?? (mostWorn && SHIELD_MATS[mostWorn] && facRng.next() < 0.6 ? mostWorn : FACINGS[Math.floor(facRng.next() * FACINGS.length)]);
+    return { ancestry, inspiration, weapon, blade, element, ranged, spell, shield, shieldMat, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
   // One flask a round. Personality and gear tilt it; a little variety between rounds.
@@ -398,6 +423,68 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const [id, why] = potionRng.weighted(weighted);
     potionLog.push(id);
     return { id, why: `${build ? build.name + ' build: ' : ''}${why}` };
+  }
+
+  // This round's spellbook: SPELL.book spells, picked for the matchup and my temperament, with a little variety
+  function chooseSpells(ctx) {
+    const lo = ctx.loadout ?? {}, ol = ctx.opponentLoadout ?? {};
+    const oppArmor = Object.values(ol.armor ?? {}).filter(Boolean).length, myArmor = Object.values(lo.armor ?? {}).filter(Boolean).length;
+    const oppShield = (ol.shield ?? 'none') !== 'none', oppLong = weaponRange(ol.weapon ?? 'unarmed').cls === 'long';
+    const oppMMA = ol.weapon === 'unarmed';
+    const u = {
+      lightning: [0.9 + oppArmor * 0.25 + P.aggression * 0.3, oppArmor ? 'a storm bolt ignores their plate' : 'a storm to lock them up'],
+      fireball:  [0.7 + (3 - oppArmor) * 0.15 + P.aggression * 0.3, oppArmor ? 'fire sets them burning even through armour' : 'they wear little; fire takes hold'],
+      iceball:   [0.6 + (oppMMA ? 0.5 : 0) + P.ranged * 0.4, oppMMA ? 'a fast shard freezes the slippery one' : 'a quick shard that is hard to dodge'],
+      blizzard:  [0.55 + P.caution * 0.4 + (oppLong ? 0 : 0.25), 'a blizzard to slow their feet'],
+      eruption:  [0.5 + P.patience * 0.5, 'a geyser to punish them for standing still'],
+      quake:     [0.55 + (oppShield ? 0.4 : 0) + P.press * 0.2, oppShield ? 'a quake goes under the shield' : 'a quake to stagger them'],
+      mend:      [0.45 + P.caution * 0.8 + (myArmor < 2 ? 0.3 : 0), 'a heal to outlast them'],
+      holy:      [0.5 + P.aggression * 0.2, 'raw damage'],
+      meteor:    [0.4 + P.aggression * 0.3, 'a meteor to put them down'],
+      drain:     [0.45 + P.caution * 0.3, 'drain to steal health back'],
+      bio:       [0.4 + (3 - oppArmor) * 0.1, 'poison for a long fight'],
+      aero:      [0.35 + (oppLong ? 0 : 0.3), 'wind to blow them out of my face'],
+      hail:      [0.35, 'hail to chill and rock them'],
+    };
+    const prev = spellLog[spellLog.length - 1] ?? [];
+    const rng2 = makeRng(((seed ^ 0x5be1) + (ctx.round ?? 1) * 7919) >>> 0);
+    const pool = SPELL_IDS.map((id) => [id, ...(u[id] ?? [0.3, ''])]);
+    const ids = [], whys = [];
+    for (let k = 0; k < (ctx.book ?? 3) && pool.length; k++) {
+      const [pick] = rng2.weighted(pool.map(([id, w, why], i) => [[i], Math.max(0.01, w + (build?.spells?.[id] ?? 0) - (prev.includes(id) ? 0.2 : 0)) ** 3]));
+      const [id, , why] = pool.splice(pick, 1)[0];
+      ids.push(id); if (why) whys.push(why);
+    }
+    spellLog.push(ids);
+    return { ids, why: whys.slice(0, 2).join('; ') };
+  }
+
+  // Which page of the book now? Mend when hurt; a storm or geyser on a target that is slowed, rooted or stuck in place;
+  // the quake when they are near; else the bolt that fits the range.
+  function pickSpell(obs, d) {
+    const me = obs.me, opp = obs.opp, book = me.spells ?? [];
+    const vit = me.vitality / 100, oppSlow = opp.state === 'stagger' || opp.state === 'down' || opp.rooted || opp.chilled;
+    const score = { mend: vit < 0.55 ? 2.2 - vit : vit < 0.8 ? 0.4 : -1,
+      lightning: 1 + (oppSlow ? 0.8 : 0) - (d < 4 ? 0.6 * (1 + P.zoneCare * 2) : 0), blizzard: 0.8 + (oppSlow ? 0.4 : 0) - (d < 4 ? 0.5 : 0),
+      eruption: 0.7 + (oppSlow ? 1.1 : 0) + (opp.action ? 0.3 : 0), quake: d < 7 ? 1.1 : -1,
+      iceball: 0.9 + (d > 6 ? 0.3 : 0), fireball: 0.9 + (opp.burning ? -0.6 : 0), meteor: 0.6 + (oppSlow ? 0.5 : 0) };
+    const opts = book.filter((id) => id !== 'mend' || vit < 0.9).map((id) => [id, (score[id] ?? 0.7) + shotRng.range(0, 0.6)]);
+    if (!opts.length) return null;
+    const best = opts.sort((a, b) => b[1] - a[1])[0];
+    return best[1] > 0 ? best[0] : null;
+  }
+
+  // Area spells on the ground: get out of anything hostile (or my own storm) before it hurts
+  function zoneMove(obs) {
+    const me = obs.me;
+    const z = (obs.zones ?? []).find((z) => z.inside && z.kind !== 'mend' && (!z.mine || z.kind === 'storm' || z.kind === 'eruption' || z.kind === 'blizzard'));
+    if (!z || me.rooted) return null;
+    const loc = toLocal(me.pos, me.yaw, z.center);
+    const L = Math.hypot(loc[0], loc[2]) || 1;
+    const move = [clamp(-loc[0] / L + mem.strafe * 0.2, -1, 1), clamp(-loc[2] / L, -1, 1)];
+    // a geyser about to go: dive out of the glow
+    if (z.kind === 'eruption' && z.left < 0.45 && me.state === 'idle' && me.stamina > 15) return { action: { kind: 'roll', dir: move }, intent: 'escape', reason: 'the ground is about to erupt — roll clear' };
+    return { move, intent: 'escape', reason: `${z.mine ? 'my own' : 'their'} ${z.kind} — get out of it` };
   }
 
   // Should I drink now? Each flask has its moment; drinking leaves me open, so only with room to spare.
@@ -422,7 +509,10 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
   // Ranged play. Returns null when there is nothing to do with shots this tick.
   function rangedMove(obs, d, stam, handFree, oa) {
     const me = obs.me, t = obs.t;
-    const canShoot = !!RANGED[me.loadout.ranged] || !!me.spellReady;   // the ranged pick, or a spell once the shield broke
+    const canShoot = !!RANGED[me.loadout.ranged] || !!me.spellReady;   // the ranged pick, or a spell from this round's book
+    // Mend is cast on myself at any range, when hurt and with a moment's room
+    if (me.spellReady && (me.spells ?? []).includes('mend') && me.vitality < 55 && me.state === 'idle' && d > (obs.opp.reach ?? 1.5) + 0.8 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter')))
+      return { action: { kind: 'shoot', magic: true, spell: 'mend' }, intent: 'cast', reason: `hurt (${Math.round(me.vitality)}) — mend` };
     const inc = (obs.projectiles ?? []).filter((p) => p.eta != null).sort((a, b) => a.eta - b.eta)[0];
     const drawing = oa?.kind === 'shoot' && oa.phase === 'windup';
     const shielded = me.shield.radius > 0 && me.shieldRaise > 0.5;
@@ -469,10 +559,11 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     // my own shot: long range, nothing better to do
     if (canShoot && d >= RANGED_MIN + 0.05 && t >= mem.nextShotAt && me.state === 'idle' && stam > 0.25 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) {
       mem.nextShotAt = t + shotRng.range(0.4, 1.4) / (0.4 + P.ranged);
-      // the shield has broken: now and then the spell instead (the engine allows one only every SPELL.gap s)
-      if (me.spellReady && shotRng.chance(0.6)) {
-        const r = RANGED[me.loadout.spell];
-        return { action: { kind: 'shoot', magic: true }, intent: 'cast', reason: `shield gone: ${r?.name ?? 'spell'} from ${d.toFixed(1)} m` };
+      // a spell when one is ready (the engine allows one every SPELL.gap s): the page that fits the moment
+      const sp = me.spellReady && shotRng.chance(0.75) ? pickSpell(obs, d) : null;
+      if (sp && sp !== 'mend') {
+        const r = RANGED[sp];
+        return { action: { kind: 'shoot', magic: true, spell: sp }, intent: 'cast', reason: `${r.name} from ${d.toFixed(1)} m` };
       }
       if (RANGED[me.loadout.ranged] && shotRng.chance(0.55 + P.ranged * 0.4)) {
         const r = RANGED[me.loadout.ranged];
@@ -617,6 +708,14 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       } else { out.guard = ps.g; out.intent = 'slip'; out.reason = `${ps.why} — waiting for it`; mem.lastGuard = out.guard; return out; }
     }
 
+    // --- 0b2. area spells underfoot: get out
+    const zm = zoneMove(obs);
+    if (zm && !(oppSwinging && d < oppReach + 0.3)) {
+      out.move = zm.move ?? out.move; if (zm.action) out.action = zm.action;
+      out.intent = zm.intent; out.reason = zm.reason; mem.lastGuard = out.guard;
+      return out;
+    }
+
     // --- 0c. shots: dodge the draw, answer a shot in flight, or take one of my own
     const rs = rangedMove(obs, d, stam, handFree, oa);
     if (rs) {
@@ -731,6 +830,13 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       out.intent = 'roll strike'; out.reason = `rolled clear — free ${line.style} ${line.height} while they turn`;
       return out;
     }
+    // broke the grappler off or stuffed their choke: they are stunned and cannot slip it, so go and land it
+    if (me.punishReady > 0 && !jammedNow && d < myReach + 0.2 && stam > 0.05) {
+      const { line } = bestLine(obs);
+      out.action = { kind: 'attack', style: line.style, height: line.height };
+      out.intent = 'punish'; out.reason = `the grappler is stunned — sure ${line.style} ${line.height} for double`;
+      return out;
+    }
     if (me.counterOpen > 0 && d < myReach + 0.25 && stam > 0.1) {
       const { line } = bestLine(obs);
       out.action = { kind: 'counter', style: line.style, height: line.height };
@@ -831,6 +937,18 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     name, personality: PERSONALITIES[personality] ? personality : 'duelist', kind: 'bot', identity,
     chooseLoadout,
     choosePotion,
+    chooseSpells,
+    // the post-round review's lessons: small, capped nudges to my temperament that carry into later rounds
+    learn(review) {
+      const L = review?.lessons ?? {};
+      for (const [k, d] of Object.entries(L)) {
+        if (typeof d !== 'number') continue;
+        learned[k] = clamp((learned[k] ?? 0) + d, -0.3, 0.45);
+        P[k] = (base[k] ?? 0) + learned[k];
+      }
+      reviews.push({ rating: review.rating, lessons: { ...L } });
+    },
+    learned: () => ({ ...learned }),
     reset() { resetMemory(); },
     decide,
     describeModel: () => ({ oppLines: mem.oppLines, myLines: mem.myLines, oppFeints: mem.oppFeints, oppReacted: mem.oppReacted, windupsWatched: mem.windupsWatched }),

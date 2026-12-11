@@ -36,9 +36,14 @@ const ELEMENT_LOOK = {
   storm: { glow: '#a898ff', mote: '#f0ecff', size: 0.022, base: 0.5, pulse: 0.9, rate: 8, rise: false },
   thorns:{ glow: '#6fae3a', mote: '#b8e070', size: 0.02, base: 0.3, pulse: 0.2, rate: 3, rise: false },
   venom: { glow: '#8fd14a', mote: '#d0ff80', size: 0.03, base: 0.45, pulse: 0.35, rate: 4, rise: true },
+  acid:  { glow: '#d8f040', mote: '#f4ff9a', size: 0.026, base: 0.6, pulse: 0.4, rate: 5, rise: false },
+  vine:  { glow: '#4fae3a', mote: '#9be070', size: 0.024, base: 0.4, pulse: 0.25, rate: 2.5, rise: true },
+  // netherite's forced enchant: a black-violet fire with pale motes
+  darkflame: { glow: '#9b3dff', mote: '#e6c8ff', size: 0.04, base: 0.85, pulse: 0.55, rate: 9, rise: true },
 };
 const STATUS_BURN = new THREE.Color('#ff5a10'), STATUS_CHILL = new THREE.Color('#6fc8ff'), STATUS_POISON = new THREE.Color('#7fc832'), STATUS_SHOCK = new THREE.Color('#b8a8ff');
 const cyl = new THREE.CylinderGeometry(1, 1, 1, 12), taper = new THREE.CylinderGeometry(1, 0.78, 1, 12), sph = new THREE.SphereGeometry(1, 16, 12), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 10);
+const torusG = new THREE.TorusGeometry(0.62, 0.07, 6, 18, Math.PI);   // a half ring: the raised rim along a pauldron
 // Shaped body parts: unit-height lathes (y -0.5..0.5, widest radius normalised to 1) so the pose's
 // place()/scale calls work exactly as they did for the tapers, but with muscle, waist and joint shapes
 // and closed ends. A profile is r(t) with t the height along the part.
@@ -117,6 +122,40 @@ function place(mesh, a, b, rx, rz = rx, fwd = null) {
 function dot3(mesh, p, r) { mesh.position.fromArray(p); mesh.scale.setScalar(r * RW); }
 function orient(obj, p, fwd, up = Y) { obj.position.fromArray(p); _x.crossVectors(up, fwd).normalize(); _z.copy(fwd); _m.makeBasis(_x, _d.crossVectors(_z, _x).normalize(), _z); obj.quaternion.setFromRotationMatrix(_m); }
 
+// Wear and grime, shared by every fighter: a light map with dirt blotches, rust bloom, scratches and dents that
+// multiplies whatever colour a material has, plus a matching roughness and bump map. Nothing here is copied art:
+// it is all noise and strokes drawn at load.
+let GRIME = null;
+function grime() {
+  if (GRIME) return GRIME;
+  let sd = 1234567; const r = () => ((sd = Math.imul(sd ^ (sd >>> 15), 2246822507) + 0x9e3779b9 >>> 0) / 4294967296);
+  const S = 256, mk = (fn, srgb) => { const c = document.createElement('canvas'); c.width = c.height = S; fn(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const blots = [], scr = [];
+  for (let i = 0; i < 70; i++) blots.push([r() * S, r() * S, 6 + r() * 34, r()]);
+  for (let i = 0; i < 110; i++) { const x = r() * S, y = r() * S, a = r() * Math.PI, l = 6 + r() * 40; scr.push([x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, r()]); }
+  const wrap = (g, f) => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
+  const map = mk((g) => {
+    g.fillStyle = '#d8d2c8'; g.fillRect(0, 0, S, S);
+    wrap(g, () => { for (const [x, y, rad, k] of blots) { const gr = g.createRadialGradient(x, y, 0, x, y, rad); const col = k < 0.35 ? '120,70,40' : k < 0.7 ? '70,58,46' : '150,130,105'; gr.addColorStop(0, `rgba(${col},${0.35 + k * 0.25})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); } });
+    wrap(g, () => { g.lineCap = 'round'; for (const [x0, y0, x1, y1, k] of scr) { g.strokeStyle = k < 0.5 ? `rgba(255,250,240,${0.25 + k * 0.4})` : `rgba(30,22,16,${0.2 + k * 0.3})`; g.lineWidth = 0.6 + k * 1.2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); } });
+    const id = g.getImageData(0, 0, S, S), d = id.data; for (let i = 0; i < d.length; i += 4) { const n = (r() - 0.5) * 26; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(id, 0, 0);
+  }, true);
+  const rough = mk((g) => {
+    g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, S, S);
+    wrap(g, () => { for (const [x, y, rad, k] of blots) { g.fillStyle = `rgba(255,255,255,${0.25 + k * 0.3})`; g.beginPath(); g.arc(x, y, rad * 0.7, 0, 7); g.fill(); } for (const [x0, y0, x1, y1] of scr) { g.strokeStyle = 'rgba(20,20,20,0.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); } });
+  });
+  const bump = mk((g) => {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, S, S);
+    wrap(g, () => { for (const [x, y, rad, k] of blots) if (k > 0.6) { const gr = g.createRadialGradient(x, y, 0, x, y, rad * 0.5); gr.addColorStop(0, 'rgba(0,0,0,0.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); } for (const [x0, y0, x1, y1] of scr) { g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); } });
+  });
+  return (GRIME = { map, rough, bump });
+}
+// dirty a material in place: grime multiplies its colour; metals also get the scratch roughness and dents
+function weather(m, metal = false) {
+  const G = grime(); if (!m.map) m.map = G.map; m.bumpMap = G.bump; m.bumpScale = metal ? 0.9 : 1.4;
+  if (metal) { m.roughnessMap = G.rough; m.roughness = Math.min(1, m.roughness + 0.25); if ('clearcoat' in m) m.clearcoat *= 0.35; }
+  m.needsUpdate = true; return m;
+}
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: o.rough ?? 0.85, metalness: o.metal ?? 0, emissive: o.emissive ?? '#000000', side: o.side ?? THREE.FrontSide, map: o.map ?? null });
 // Anything above leather gets a lacquer: a clearcoat layer so it catches light in a bright sheen. Leather stays matte.
 const shiny = (color, o = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: o.rough ?? 0.3, metalness: o.metal ?? 0, emissive: o.emissive ?? '#000000', side: o.side ?? THREE.FrontSide, map: o.map ?? null, clearcoat: o.clearcoat ?? 0.7, clearcoatRoughness: 0.12 });
@@ -167,6 +206,11 @@ export class FighterView {
       boot: mat('#2b211a', { rough: 0.9 }), wood: mat('#6b5136', { rough: 0.9 }), steel: shiny('#b7bcc2', { metal: 0.9, rough: 0.28 }), grip: mat('#33261b', { rough: 0.95 }),
       hair: mat(anc.id === 'dwarf' ? '#9b5a2c' : anc.id === 'elf' ? '#d9cfa6' : '#3a2a1e', { rough: 0.95 }), bone: mat('#e6ddc4', { rough: 0.6 }), dark: mat('#17120f', { rough: 0.4 }),
     };
+    // everything worn or carried has seen hard use
+    for (const k of ['cloth', 'trim', 'trouser', 'boot', 'wood', 'grip']) weather(this.mats[k]);
+    weather(this.mats.steel, true);
+    // a tattered cloak in the fighter's colour, darkened and dusty
+    this.mats.cloak = weather(mat(new THREE.Color(team).lerp(new THREE.Color('#1c1510'), 0.45), { rough: 0.97, side: THREE.DoubleSide }));
     this.armorMats = {};
     for (const [slot, m] of Object.entries(loadout.armor ?? {})) if (m) this.armorMats[slot] = this.armorMaterial(m);
     this.flashT = 0; this.flashColor = new THREE.Color(); this.cond = {}; this.pulse = 0;
@@ -188,7 +232,7 @@ export class FighterView {
     this.hair = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), this.mats.hair); this.hair.castShadow = true; this.g.add(this.hair);
     this.buildHair(anc, `${name ?? side}|${loadout.weapon}|${loadout.ancestry}|${loadout.inspiration}`);
     this.buildFace(anc); this.buildArmor(loadout, ins); this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel', loadout.element ?? 'none');
-    this.buildShield(SHIELDS[loadout.shield ?? 'none'], ins);
+    this.buildShield(SHIELDS[loadout.shield ?? 'none'], ins, loadout.shieldMat ?? 'wood');
     // a name tag; no ring on the sand: bodies collide limb against limb, so a circle round the feet would lie
     const lab = kind === 'model' ? 'MODEL' : kind === 'fallback' ? `FALLBACK for ${fallbackFor ?? '?'}` : identity ? identity.maker : '';
     this.label = labelSprite(name, lab, team, identity?.flag); this.g.add(this.label);
@@ -200,7 +244,7 @@ export class FighterView {
     const L = MATERIAL_LOOK[id] ?? MATERIAL_LOOK.iron;
     const m = id === 'leather' ? mat(L.color, { metal: L.metal, rough: L.rough, emissive: L.emissive ?? '#000000' }) : shiny(L.color, { metal: L.metal, rough: L.rough, emissive: L.emissive ?? '#000000' });
     m.userData = { base: new THREE.Color(L.color), metal: L.metal, rough: L.rough };
-    return m;
+    return weather(m, id !== 'leather');
   }
 
   // Hair and facial hair, chosen deterministically per fighter. Each part is [geometry, [x,y,z] in head space,
@@ -271,27 +315,54 @@ export class FighterView {
       const crest = (r, col, arc = Math.PI * 0.92, w = 0.55) => { const c = new THREE.Mesh(new THREE.TorusGeometry(r, 0.022, 6, 20, arc), mat(col, { rough: 0.95 })); c.rotation.y = Math.PI / 2; c.scale.z = w; return c; };
       const parts = [];
       let closed = false;
+      // Full-coverage pieces, so every helm wraps the whole head down to the chin (great helms, close helms,
+      // bascinets), not a cap perched on top. The jaw shell closes the face below the brow; the visor bits sit on it.
+      const JAW = 0.138;
+      const jaw = (top = 0.045, r = JAW, mm = m) => parts.push(shell((y) => r * (0.9 + 0.1 * Math.min(1, (y + 0.17) / 0.08)), -0.17, top, mm));
+      const slit = (y = 0.018, w = 0.16, h = 0.016, z = JAW + 0.003) => parts.push(box(w * HX, h, 0.01, 0, y, z, dark));
+      const breaths = (sx = 1, rows = 3, cols = 3, y0 = -0.035) => {   // a cluster of breathing holes on one cheek
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const a = sx * (0.22 + c * 0.17), y = y0 - r * 0.024;
+          const hole = box(0.008, 0.012, 0.01, Math.sin(a) * JAW * HX, y, Math.cos(a) * JAW + 0.002, dark); hole.rotation.y = a; parts.push(hole);
+        }
+      };
+      const vents = (sx = 1, n = 4, y0 = -0.03) => {   // vertical breath slots, like a close helm's visor
+        for (let k = 0; k < n; k++) { const a = sx * (0.18 + k * 0.13), v2 = box(0.007, 0.04, 0.01, Math.sin(a) * JAW * HX, y0, Math.cos(a) * JAW + 0.002, dark); v2.rotation.y = a; parts.push(v2); }
+      };
+      const comb = (h = 0.03, mm = m) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.008, 24, 1, false, -Math.PI * 0.55, Math.PI * 1.1), mm); c.rotation.z = Math.PI / 2; c.scale.set(1, 1, 1); c.position.y = h - 0.15 + 0.13; parts.push(c); };
+      const rivets = (y, n = 12, r = JAW + 0.004, mm = this.mats.trim ?? m) => { for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2, d = new THREE.Mesh(new THREE.SphereGeometry(0.006, 5, 4), mm); d.position.set(Math.sin(a) * r * HX, y, Math.cos(a) * r); parts.push(d); } };
+      const brass = mat('#c9a03a', { metal: 0.85, rough: 0.3 });
       switch (shape) {
         case 'pot': {   // great helm: a flat-topped drum from crown to chin, eye slits and breaths
           closed = true;
           parts.push(shell((y) => (y < 0.09 ? 0.137 : 0.137 * Math.sqrt(Math.max(0, 1 - ((y - 0.09) / 0.055) ** 2))), -0.155, 0.145));
           for (const sy of [1, -1]) parts.push(box(0.085, 0.014, 0.012, sy * 0.05 * HX, 0.022, 0.134, dark));
-          parts.push(box(0.022, 0.17, 0.012, 0, -0.04, 0.139));
-          for (let k = 0; k < 6; k++) parts.push(box(0.008, 0.008, 0.01, (k % 3 - 1) * 0.025 + 0.045, -0.05 - Math.floor(k / 3) * 0.022, 0.135, dark));
+          parts.push(box(0.024, 0.27, 0.012, 0, -0.01, 0.14, brass)); parts.push(box(0.2 * HX, 0.022, 0.012, 0, 0.05, 0.139, brass));   // the cross
+          for (const y of [0.09, -0.15]) { const band = new THREE.Mesh(new THREE.TorusGeometry(0.139, 0.007, 6, 28), brass); band.rotation.x = Math.PI / 2; band.scale.x = HX; band.position.y = y; parts.push(band); }
+          breaths(1, 4, 3, -0.03); breaths(-1, 4, 3, -0.03);
           break;
         }
-        case 'nasal': { parts.push(shell(ogive(1.1, 0.205), 0.03, 0.205)); parts.push(box(0.022, 0.1, 0.012, 0, -0.01, front(-0.01))); break; }
+        case 'nasal': {   // bascinet: a pointed skull with a snouted 'houndskull' visor, mail at the neck
+          closed = true;
+          parts.push(shell(ogive(1.14, 0.22), 0.0, 0.22)); jaw(0.02);
+          const sn = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.13, 16, 1, true), m); sn.material.side = THREE.DoubleSide; sn.rotation.x = Math.PI / 2; sn.scale.set(HX, 1, 0.8); sn.position.set(0, -0.015, 0.165); parts.push(sn);
+          for (const sx of [-1, 1]) { const e = box(0.05, 0.012, 0.03, sx * 0.04, 0.03, 0.15, dark); e.rotation.y = -sx * 0.4; parts.push(e); }
+          for (let k = 0; k < 8; k++) { const a = (k % 4 - 1.5) * 0.35, d = box(0.008, 0.008, 0.008, Math.sin(a) * 0.05, -0.04 - Math.floor(k / 4) * 0.022, 0.16 + Math.cos(a) * 0.02, dark); parts.push(d); }
+          parts.push(aventail());
+          break;
+        }
         case 'spectacle': {
           parts.push(shell(skull(1.12), 0.03, HY * 1.12));
-          for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 14), m); e.position.set(sx * 0.044, 0.01, front(0.01) + 0.004); parts.push(e); }
-          parts.push(box(0.016, 0.07, 0.012, 0, -0.005, front(-0.005) + 0.004)); parts.push(aventail());
+          closed = true; jaw(0.0);
+          for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 14), m); e.position.set(sx * 0.044, 0.018, JAW + 0.006); parts.push(e); const h = box(0.044, 0.02, 0.008, sx * 0.044, 0.018, JAW + 0.004, dark); parts.push(h); }
+          parts.push(box(0.016, 0.07, 0.012, 0, -0.005, JAW + 0.006)); vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
           break;
         }
         case 'galea': {
           parts.push(shell(skull(1.12), 0.03, HY * 1.12));
-          for (const sx of [-1, 1]) { const ck = box(0.012, 0.11, 0.08, sx * 0.122, -0.035, 0.035); ck.rotation.z = sx * 0.12; parts.push(ck); }
+          closed = true; jaw(0.0); slit(0.02, 0.17, 0.02); parts.push(box(0.012, 0.1, 0.01, 0, -0.06, JAW + 0.003, dark));   // a Y-shaped face opening
           const nk = box(0.2, 0.012, 0.07, 0, -0.035, -0.135); nk.rotation.x = -0.45; parts.push(nk);
-          parts.push(box(0.2, 0.012, 0.02, 0, 0.045, front(0.045)));   // brow ridge
+          parts.push(box(0.2, 0.014, 0.02, 0, 0.045, JAW + 0.01));   // brow ridge
           parts.push(crest(0.16, '#9b2020', Math.PI * 0.8));
           break;
         }
@@ -305,6 +376,7 @@ export class FighterView {
         case 'khepresh': {   // the tall rounded crown, swept back
           parts.push(shell(skull(1.12), 0.035, HY * 1.12));
           const b = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), m); b.scale.set(0.12, 0.13, 0.15); b.position.set(0, 0.105, -0.04); parts.push(b);
+          closed = true; jaw(0.03); slit(0.018, 0.17, 0.018); breaths(1, 2, 3, -0.05); breaths(-1, 2, 3, -0.05);
           for (let k = 0; k < 14; k++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 4), mat('#d9b44a', { metal: 0.8, rough: 0.3 })); const a = (k / 14) * Math.PI * 2; d.position.set(Math.sin(a) * 0.1, 0.14 + Math.cos(a * 2) * 0.05, -0.045 + Math.cos(a) * 0.12); parts.push(d); }
           break;
         }
@@ -312,12 +384,13 @@ export class FighterView {
           parts.push(shell(ogive(1.12, 0.21), 0.03, 0.21));
           const sp = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.11, 8), m); sp.position.y = 0.25; parts.push(sp);
           const peak = box(0.15, 0.008, 0.06, 0, 0.035, front(0.035) + 0.02); peak.rotation.x = 0.2; parts.push(peak);
-          parts.push(box(0.016, 0.09, 0.01, 0, -0.005, front(-0.005) + 0.02)); parts.push(aventail());
+          closed = true; jaw(0.0); slit(0.02, 0.15, 0.018);
+          parts.push(box(0.016, 0.09, 0.01, 0, -0.005, JAW + 0.02)); vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
           break;
         }
-        case 'shishak': { parts.push(shell(ogive(1.12, 0.3), 0.03, 0.3)); parts.push(aventail()); break; }
+        case 'shishak': { closed = true; parts.push(shell(ogive(1.12, 0.3), 0.0, 0.3)); jaw(0.0); slit(0.02, 0.16, 0.018); breaths(1, 3, 2, -0.04); breaths(-1, 3, 2, -0.04); parts.push(aventail()); break; }
         case 'feathered': {   // padded cap with a fan of feathers standing up behind
-          parts.push(shell(skull(1.1), 0.04, HY * 1.1));
+          closed = true; parts.push(shell(skull(1.12), 0.0, HY * 1.12)); jaw(0.0); slit(0.02, 0.17, 0.02); vents(1, 3, -0.055); vents(-1, 3, -0.055);
           const cols = ['#1b8a7a', '#d9472b', '#f0d36b'];
           for (let k = -4; k <= 4; k++) {
             const f = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.2, 6), mat(cols[(k + 4) % 3], { rough: 0.9 }));
@@ -326,18 +399,24 @@ export class FighterView {
           break;
         }
         case 'roach': {   // close leather cap with a short bristle crest front to back
-          parts.push(shell(skull(1.08), 0.05, HY * 1.08));
+          closed = true; parts.push(shell(skull(1.12), 0.0, HY * 1.12)); jaw(0.0); slit(0.02, 0.17, 0.018); breaths(1, 3, 3, -0.045);
           for (let k = 0; k < 9; k++) { const a = -0.9 + k * 0.225, b = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.08, 5), mat(k % 2 ? '#8c3a22' : '#2a1d14', { rough: 0.95 })); b.position.set(0, Math.cos(a) * 0.15, Math.sin(a) * 0.15); b.rotation.x = a; parts.push(b); }
           break;
         }
-        default: {   // 'round': a rounded cap with a raised rim band
-          parts.push(shell(skull(1.12), 0.03, HY * 1.12));
-          const band = new THREE.Mesh(new THREE.TorusGeometry(0.133, 0.01, 6, 24), m); band.rotation.x = Math.PI / 2; band.scale.x = HX; band.position.y = 0.035; parts.push(band);
+        default: {   // 'round': a close helm (armet): round skull with a raised comb, a visor with an eye slit
+          closed = true;
+          parts.push(shell(skull(1.13), 0.0, HY * 1.13)); jaw(0.045);
+          const vz = new THREE.Mesh(new THREE.CylinderGeometry(JAW + 0.012, JAW + 0.012, 0.075, 24, 1, true, -1.25, 2.5), m); vz.material.side = THREE.DoubleSide; vz.scale.x = HX; vz.position.y = -0.03; parts.push(vz);   // the visor plate
+          slit(0.03, 0.17, 0.016, JAW + 0.006); vents(1, 4, -0.03); vents(-1, 2, -0.03);
+          const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.143, 0.009, 6, 24, Math.PI), m); ridge.rotation.y = Math.PI / 2; ridge.scale.set(1, 1, 1); parts.push(ridge);   // the comb, front to back
+          rivets(-0.12, 14);
         }
       }
       // closed helms hide whatever of the face would poke through them; any helm hides a head crest
-      if (closed) { for (const e of this.ears) if (this.anc.look.ears === 'long') e.visible = false; if (this.snout) this.snout.visible = false; for (const t of this.tusks) t.visible = false; }
-      if (this.crest) this.crest.visible = false;
+      // (remembered, so a broken helm gives the face back)
+      this.helmHides = closed ? [...this.ears.filter(() => this.anc.look.ears === 'long'), this.snout, ...this.tusks].filter(Boolean) : [];
+      if (this.crest) this.helmHides.push(this.crest);
+      for (const o of this.helmHides) o.visible = false;
       this.helmClosed = closed;
       for (const p of parts) { p.castShadow = true; grp.add(p); }
       this.helm = grp; this.g.add(grp); this.armor.head.push(grp);
@@ -345,6 +424,11 @@ export class FighterView {
     if (A.torso) {
       this.cuirass = add(plateG, A.torso); this.armor.torso.push(this.cuirass);
       this.pauldron = [add(sph, A.torso), add(sph, A.torso)]; this.armor.torso.push(...this.pauldron);
+      // layered shoulders: a second lame under each pauldron, a raised rim and a gorget at the throat
+      this.lame = [add(sph, A.torso), add(sph, A.torso)]; this.rim = [add(torusG, A.torso), add(torusG, A.torso)]; this.gorget = add(cyl, A.torso);
+      this.armor.torso.push(...this.lame, ...this.rim, this.gorget);
+      // a ragged cloak hanging from the shoulders: strips of uneven length, so the hem is torn
+      this.cloak = Array.from({ length: 6 }, (_, i) => ({ m: add(box, this.mats.cloak), len: 0.5 + ((i * 7919) % 11) / 11 * 0.28, ph: i * 1.7 }));
     }
     if (A.legs) {
       this.cuisse = [add(thighG, A.legs), add(thighG, A.legs)]; this.greave = [add(greaveG, A.legs), add(greaveG, A.legs)]; this.cop = [add(sph, A.legs), add(sph, A.legs)];
@@ -369,7 +453,58 @@ export class FighterView {
     const bk = w.gripSpan ? -(w.gripSpan + 0.1) : -0.09;           // back of the handle, in the a-based frame shifted by butt below
     const mk = (geo, m, p, s, r) => { const o = new THREE.Mesh(geo, m); o.position.set(...p); o.scale.set(...s); if (r) o.rotation.set(...r); o.castShadow = true; grp.add(o); return o; };
     const yG = w.butt;                                              // grip sits `butt` above the a end
-    const haft = (y0, y1, r = 0.017, m = M.wood) => mk(cyl, m, [0, (y0 + y1) / 2, 0], [r, y1 - y0, r]);
+    const haft = (y0, y1, r = 0.017, m = M.wood) => mk(cyl, m, [0, (y0 + y1) / 2, 0], [r * 1.3, y1 - y0, r * 1.3]);
+    // ornate trim for the chunky weapons: a glowing set stone and a hot line along an edge, in the enchant's colour
+    // (or a banked ember when the weapon has none)
+    const runeCol = EL ? EL.glow : '#ff7a2a';
+    const glowM = this.runeMat ??= new THREE.MeshStandardMaterial({ color: '#1a1410', emissive: new THREE.Color(runeCol), emissiveIntensity: 1.6, roughness: 0.4 });
+    const gem = (y, z = 0.0, r = 0.018) => mk(sph, glowM, [0, y, z], [r, r, r * 0.7]);
+    const edgeLine = (y0, y1, z, wd = 0.004) => mk(box, glowM, [0, (y0 + y1) / 2, z], [wd, y1 - y0, wd * 1.6]);
+    const band = (y, r) => { const t = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.22, 6, 16), M.trim); t.position.y = y; t.rotation.x = Math.PI / 2; t.castShadow = true; grp.add(t); return t; };
+    const spike = (p, dir, len = 0.05, r = 0.012, m = B) => { const o = mk(cone, m, p, [r, len, r]); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...dir).normalize()); return o; };
+    const swept = (pts, depth = 0.016, m = B, y = 0, flip = false) => {   // a flat outline extruded, facing +z (the striking side)
+      const sh = new THREE.Shape(); sh.moveTo(...pts[0]); for (const q of pts.slice(1)) sh.lineTo(...q); sh.lineTo(...pts[0]);
+      const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 1 }); g.translate(0, 0, -depth / 2);
+      const o = new THREE.Mesh(g, m); o.position.y = y; o.rotation.y = flip ? Math.PI / 2 : -Math.PI / 2; o.castShadow = true; grp.add(o); return o;
+    };
+    // Stylised, chunky shapes: thick bevelled outlines, a coloured body inside a bright edge, big set stones.
+    // fat(pts, depth, m, y, flip, bev): like swept, but a heavy rounded bevel, so a blade reads as a slab with an edge
+    const fat = (pts, depth, m, y = 0, flip = false, bev = 0.008) => {
+      const sh = new THREE.Shape(); sh.moveTo(...pts[0]); for (const q of pts.slice(1)) sh.lineTo(...q); sh.lineTo(...pts[0]);
+      const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelSize: bev, bevelThickness: bev * 0.9, bevelSegments: 2 }); g.translate(0, 0, -depth / 2);
+      const o = new THREE.Mesh(g, m); o.position.y = y; o.rotation.y = flip ? Math.PI / 2 : -Math.PI / 2; o.castShadow = true; grp.add(o); return o;
+    };
+    const sideOf = (pts) => pts.map(([x, y]) => [-x, y]);
+    const bodyM = this.weaponBody ??= weather(mat(new THREE.Color(this.team).lerp(new THREE.Color('#5a1410'), 0.4), { rough: 0.55, metal: 0.3 }));
+    const goldM = this.weaponGold ??= weather(mat('#b8862e', { metal: 0.85, rough: 0.35 }), true);
+    // a broad stylised sword: the blade flares toward a long point, a glowing fuller, wing guard, claw pommel and stones
+    const greatBlade = (y0, L, wB, big) => {
+      const wM = wB * (big ? 1.5 : 1.35), pts = [[-wB, 0], [wB, 0], [wB * 0.85, L * 0.28], [wM, L * 0.72], [wM * 0.55, L * 0.9], [0, L + 0.03], [-wM * 0.55, L * 0.9], [-wM, L * 0.72], [-wB * 0.85, L * 0.28]];
+      fat(pts, big ? 0.016 : 0.012, B, y0, true, big ? 0.009 : 0.007);
+      // a raised spine plate and a hot fuller line down the middle
+      fat([[-wB * 0.38, 0.02], [wB * 0.38, 0.02], [wB * 0.3, L * 0.7], [0, L * 0.8], [-wB * 0.3, L * 0.7]], (big ? 0.016 : 0.012) + 0.012, bodyM, y0, true, 0.003);
+      edgeLine(y0 + 0.03, y0 + L * 0.72, 0, 0.005).position.z = 0;
+      const ln = grp.children[grp.children.length - 1]; ln.scale.z = (big ? 0.016 : 0.012) + 0.03;
+      // swept wing guard rising toward the blade, a boss and a big stone
+      const gw = big ? 0.2 : 0.15;
+      fat([[0, -0.03], [gw * 0.55, -0.02], [gw, 0.07], [gw * 0.95, 0.1], [gw * 0.5, 0.03], [0, 0.04]], 0.03, goldM, y0 - 0.02, true, 0.006);
+      fat(sideOf([[0, -0.03], [gw * 0.55, -0.02], [gw, 0.07], [gw * 0.95, 0.1], [gw * 0.5, 0.03], [0, 0.04]]), 0.03, goldM, y0 - 0.02, true, 0.006);
+      mk(sph, B, [0, y0, 0], [0.042, 0.05, 0.03]); gem(y0, 0.028, big ? 0.026 : 0.02); gem(y0, -0.028, big ? 0.026 : 0.02);
+      // grip wrapped in bands, a claw pommel holding a stone
+      for (let k = 1; k < 4; k++) band(yG + bk + (y0 - yG - bk) * (k / 4), 0.02);
+      const pY = yG + bk - 0.03; for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; spike([Math.cos(a) * 0.02, pY + 0.01, Math.sin(a) * 0.02], [Math.cos(a) * 0.5, -1, Math.sin(a) * 0.5], 0.05, 0.009, goldM); }
+      gem(pY - 0.01, 0, 0.024).scale.set(0.024, 0.03, 0.024);
+    };
+    // a big stylised axe head: coloured body, a bright steel crescent edge round it, studs and a spike
+    const bigAxe = (y, hl, dbl) => {
+      const body = [[0, 0.05], [hl * 0.25, 0.07], [hl * 0.55, hl * 0.42], [hl * 0.68, hl * 0.1], [hl * 0.6, -hl * 0.4], [hl * 0.3, -0.06], [0, -0.05]];
+      const edge = [[hl * 0.48, hl * 0.52], [hl * 0.74, hl * 0.62], [hl * 0.86, hl * 0.1], [hl * 0.78, -hl * 0.55], [hl * 0.48, -hl * 0.6], [hl * 0.62, -hl * 0.35], [hl * 0.7, hl * 0.1], [hl * 0.58, hl * 0.4]];
+      const one = (flip) => { fat(body, 0.03, bodyM, y, flip, 0.008); fat(edge, 0.016, B, y, flip, 0.007); const st = mk(sph, goldM, [0, y + hl * 0.05, 0], [0.012, 0.012, 0.012]); st.position.z = (flip ? -1 : 1) * hl * 0.32; };
+      one(false); if (dbl) one(true);
+      else fat([[0, 0.035], [-hl * 0.35, 0.005], [-hl * 0.42, -0.02], [0, -0.035]], 0.02, B, y, false, 0.005);   // back spike
+      mk(box, goldM, [0, y, 0], [0.055, 0.15, 0.06]); band(y + 0.08, 0.034); band(y - 0.08, 0.034);
+      gem(y, 0.036, 0.018); gem(y, -0.036, 0.018); spike([0, y + 0.1, 0], [0, 1, 0], 0.1, 0.02, B);
+    };
     switch (w.look) {
       case 'fist': mk(sph, M.skin, [0, yG, 0.03], [0.058, 0.058, 0.058]); mk(box, blade === 'steel' ? M.trim : B, [0, yG - 0.02, 0.02], [0.115, 0.03, 0.07]); break;
       case 'curved': case 'falchion': {
@@ -397,17 +532,12 @@ export class FighterView {
         mk(cyl, B, [0, y0 + 0.02, 0], [0.006, 0.24, 0.006], [0, 0, Math.PI / 2]);
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.005, 6, 14, Math.PI * 1.2), B); ring.position.set(0, yG + 0.06, 0); ring.rotation.y = Math.PI / 2; grp.add(ring);
         break; }
-      case 'blade': { haft(yG + bk, yG + 0.16, 0.016, M.grip); mk(sph, B, [0, yG + bk, 0], [0.026, 0.026, 0.026]); mk(box, B, [0, yG + 0.16, 0], [w.hands === 2 ? 0.26 : 0.2, 0.026, 0.03]); mk(box, B, [0, yG + 0.16 + (tot - yG - 0.16) / 2, 0], [0.05, tot - yG - 0.16, 0.012]); mk(cone, B, [0, tot + 0.015, 0], [0.025, 0.05, 0.007]); break; }
+      case 'blade': { const y0 = yG + 0.16; haft(yG + bk, y0, 0.018, M.grip); greatBlade(y0, tot - y0 - 0.03, w.id === 'dagger' ? 0.032 : w.hands === 2 ? 0.05 : 0.042, w.hands === 2); break; }
       case 'axe': {
         const big = w.hands === 2;
-        haft(yG + bk, tot, big ? 0.02 : 0.017);
-        const hl = big ? 0.3 : w.id === 'hatchet' ? 0.16 : 0.22, y0 = tot - (big ? 0.34 : 0.2);
-        const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0.03, hl * 0.2); sh.quadraticCurveTo(hl * 0.55, hl * 0.28, hl * 0.62, -hl * 0.35); sh.quadraticCurveTo(hl * 0.35, -hl * 0.05, 0.03, -hl * 0.18); sh.lineTo(0, 0);
-        const g = new THREE.ExtrudeGeometry(sh, { depth: 0.022, bevelEnabled: false }); g.translate(0, hl * 0.04, -0.011);
-        const head = new THREE.Mesh(g, B); head.position.set(0, y0 + hl * 0.2, 0); head.rotation.y = -Math.PI / 2; head.castShadow = true; grp.add(head);
-        mk(box, B, [0, y0 + hl * 0.2, 0], [0.04, 0.07, 0.04]);
-        if (big) { const g2 = g.clone(); const h2 = new THREE.Mesh(g2, B); h2.position.copy(head.position); h2.rotation.y = Math.PI / 2; h2.castShadow = true; grp.add(h2); }
-        else mk(cone, B, [0, tot + 0.01, 0], [0.014, 0.04, 0.014]);
+        haft(yG + bk, tot, big ? 0.022 : 0.019); band(yG + 0.06, 0.024); if (big) band(yG + bk + 0.04, 0.024);
+        const hl = big ? 0.42 : w.id === 'hatchet' ? 0.24 : 0.32;
+        bigAxe(tot - (big ? 0.2 : 0.13), hl, big);
         break; }
       case 'mace': {
         const big = w.hands === 2;
@@ -420,17 +550,113 @@ export class FighterView {
       case 'halberd': {
         haft(-0.0, tot - 0.12, 0.021);
         mk(cone, B, [0, tot + 0.0, 0], [0.026, 0.3, 0.012]);
-        const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.quadraticCurveTo(0.17, 0.02, 0.2, -0.14); sh.lineTo(0.2, -0.2); sh.quadraticCurveTo(0.12, -0.12, 0, -0.14); sh.lineTo(0, 0);
-        const g = new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: false }); g.translate(0, 0, -0.01);
-        const blade = new THREE.Mesh(g, B); blade.position.set(0, tot - 0.2, 0); blade.rotation.y = -Math.PI / 2; blade.castShadow = true; grp.add(blade);
-        mk(cone, B, [0, tot - 0.28, -0.1], [0.012, 0.16, 0.012], [-Math.PI / 2, 0, 0]);
-        mk(box, M.trim, [0, tot - 0.4, 0], [0.045, 0.06, 0.045]);
+        bigAxe(tot - 0.26, 0.3, false);
+        break; }
+      case 'club': case 'greatclub': {
+        // a root-knotted cudgel thickening to its end; the greatclub is a whole bough bound in iron and nails
+        const big = w.look === 'greatclub', rT = big ? 0.075 : 0.045, y0 = yG + bk;
+        const g = new THREE.CylinderGeometry(rT, big ? 0.026 : 0.02, tot - y0, 9, 4); const pa = g.attributes.position;
+        for (let i = 0; i < pa.count; i++) { const k = 1 + 0.12 * Math.sin(pa.getY(i) * 31 + pa.getX(i) * 40); pa.setX(i, pa.getX(i) * k); pa.setZ(i, pa.getZ(i) * k); }
+        g.computeVertexNormals(); const log = new THREE.Mesh(g, M.wood); log.position.y = (tot + y0) / 2; log.castShadow = true; grp.add(log);
+        for (let i = 0; i < (big ? 9 : 4); i++) mk(sph, M.wood, [Math.cos(i * 2.4) * rT * 0.8, tot - 0.05 - i * (big ? 0.07 : 0.06), Math.sin(i * 2.4) * rT * 0.8], [rT * 0.35, rT * 0.45, rT * 0.35]);
+        if (big) { band(tot - 0.32, 0.068); band(tot - 0.08, 0.08); for (let i = 0; i < 10; i++) { const a = i * 1.9, yy = tot - 0.04 - (i % 5) * 0.06; spike([Math.cos(a) * 0.075, yy, Math.sin(a) * 0.075], [Math.cos(a), 0.15, Math.sin(a)], 0.06, 0.009, M.steel); } }
+        else for (let i = 0; i < 6; i++) { const a = i * 2.2; spike([Math.cos(a) * 0.045, tot - 0.05 - (i % 3) * 0.05, Math.sin(a) * 0.045], [Math.cos(a), 0, Math.sin(a)], 0.035, 0.007, M.steel); }
+        break; }
+      case 'hammer': {
+        // a squared head on an iron-strapped haft; the war hammer has a rune-cut face, a back spike and a top spike
+        const war = w.id === 'warhammer', hs = war ? 0.075 : 0.05;
+        haft(yG + bk, tot, war ? 0.018 : 0.015); band(yG + 0.06, 0.02);
+        mk(box, B, [0, tot - hs * 0.6, 0], [hs * 1.1, hs * 1.2, hs * 2.8]);
+        mk(box, B, [0, tot - hs * 0.6, hs * 1.5], [hs * 1.35, hs * 1.4, hs * 0.35]);
+        if (war) { gem(tot - hs * 0.6, hs * 1.7, 0.016); spike([0, tot - hs * 0.6, -hs * 1.4], [0, 0, -1], 0.1, 0.018); spike([0, tot + 0.01, 0], [0, 1, 0], 0.07, 0.016); edgeLine(tot - hs * 1.2, tot, hs * 1.72, 0.003); }
+        else spike([0, tot - hs * 0.6, -hs * 1.4], [0.0, 0.3, -1], 0.05, 0.02, B);
+        break; }
+      case 'pick': {
+        // a long down-curved crow's beak on one side of the head, a hammer stub on the other
+        haft(yG + bk, tot + 0.02, 0.017); band(tot - 0.1, 0.022);
+        mk(box, B, [0, tot - 0.03, 0], [0.04, 0.07, 0.07]);
+        swept([[0, 0.025], [0.2, -0.01], [0.26, -0.07], [0.19, -0.03], [0, -0.025]], 0.02, B, tot - 0.03);
+        mk(box, B, [0, tot - 0.03, -0.06], [0.045, 0.05, 0.06]); gem(tot - 0.03, 0.04, 0.012);
+        break; }
+      case 'morningstar': {
+        // a spiked iron ball on a banded haft, a ring of glowing studs round its waist
+        haft(yG + bk, tot - 0.06, 0.019); band(tot - 0.13, 0.026); band(yG + 0.05, 0.022);
+        const R = 0.07; mk(sph, B, [0, tot - 0.04, 0], [R, R, R]);
+        const n = 14; for (let i = 0; i < n; i++) { const yv = 1 - 2 * (i + 0.5) / n, rr = Math.sqrt(1 - yv * yv), a = i * 2.399; spike([Math.cos(a) * rr * R, tot - 0.04 + yv * R, Math.sin(a) * rr * R], [Math.cos(a) * rr, yv, Math.sin(a) * rr], 0.06, 0.013); }
+        for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.4; mk(sph, glowM, [Math.cos(a) * R * 0.98, tot - 0.04, Math.sin(a) * R * 0.98], [0.012, 0.012, 0.012]); }
+        break; }
+      case 'flail': {
+        // short haft, a hanging chain and a spiked ball (drawn taut along the swing: the hit lands at the ball)
+        const hEnd = yG + 0.32; haft(yG + bk, hEnd, 0.018); band(hEnd, 0.022); mk(sph, B, [0, hEnd + 0.02, 0], [0.025, 0.025, 0.025]);
+        const R = 0.065, cEnd = tot - R; let i = 0;
+        for (let y = hEnd + 0.05; y < cEnd - 0.02; y += 0.045, i++) { const l = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.005, 5, 10), B); l.position.set(0, y, 0); l.rotation.y = i % 2 ? Math.PI / 2 : 0; l.scale.y = 1.5; grp.add(l); }
+        mk(sph, B, [0, tot - R, 0], [R, R, R]);
+        for (let k = 0; k < 12; k++) { const yv = 1 - 2 * (k + 0.5) / 12, rr = Math.sqrt(1 - yv * yv), a = k * 2.399; spike([Math.cos(a) * rr * R, tot - R + yv * R, Math.sin(a) * rr * R], [Math.cos(a) * rr, yv, Math.sin(a) * rr], 0.055, 0.012); }
+        gem(tot - R, R * 0.95, 0.014);
+        break; }
+      case 'sickle': {
+        // a hooked crescent turning toward the striking side, edge on the inside of the curve
+        haft(yG + bk, yG + 0.14, 0.017, M.grip); band(yG + 0.15, 0.019);
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 5, 22, Math.PI * 1.1), B);
+        arc.scale.set(1, 1, 0.35); arc.position.set(0, yG + 0.16, 0.15); arc.rotation.y = Math.PI / 2; arc.rotation.x = 0; arc.rotation.z = -0.1; arc.castShadow = true; grp.add(arc);
+        const ed = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.003, 4, 22, Math.PI * 1.05), glowM); ed.position.copy(arc.position); ed.rotation.copy(arc.rotation); grp.add(ed);
+        break; }
+      case 'greatsword': {
+        // a broad two-hand blade with a dark fuller, a hot rune line down the edge, a swept horned guard and a set stone
+        const y0 = yG + 0.22, L = tot - y0;
+        haft(yG + bk, y0, 0.019, M.grip); mk(sph, B, [0, yG + bk - 0.02, 0], [0.04, 0.05, 0.04]); gem(yG + bk - 0.02, 0.034, 0.015);
+        greatBlade(y0, L - 0.03, 0.06, true);
+        break; }
+      case 'scimitar': {
+        // a deep crescent blade that widens toward the tip, a curled guard and a hot line on the edge
+        const y0 = yG + 0.15, L = tot - y0, N = 12, edge = [], back = [];
+        for (let i = 0; i <= N; i++) { const t = i / N, x = 0.13 * t * t, wd = 0.026 + 0.03 * Math.sin(t * Math.PI * 0.85); edge.push([x + wd, t * L]); back.push([x - wd * 0.4, t * L]); }
+        const pts = [back[0], ...edge, [0.13 + 0.01, L + 0.03], ...back.slice().reverse()];
+        const bl = swept(pts.map(([a, b]) => [b * 0 + a, b]), 0.009, B, y0, true); bl.rotation.y = 0;
+        haft(yG + bk, y0, 0.016, M.grip); mk(sph, B, [0, yG + bk, 0], [0.028, 0.028, 0.028]);
+        mk(box, B, [0, y0, 0], [0.16, 0.022, 0.03]); spike([0.08, y0, 0], [0.3, -1, 0], 0.05, 0.01); spike([-0.08, y0, 0], [-0.3, 1, 0], 0.05, 0.01);
+        gem(y0, 0.02, 0.013);
+        break; }
+      case 'glaive': {
+        // a long haft under a great single-edged crescent blade, a back hook and a gem where blade meets socket
+        haft(0, tot - 0.38, 0.021); band(tot - 0.4, 0.028); band(0.05, 0.024);
+        swept([[-0.02, 0], [0.06, 0.04], [0.12, 0.2], [0.09, 0.38], [0.0, 0.46], [0.02, 0.28], [-0.03, 0.1]], 0.016, B, tot - 0.44);
+        spike([0, tot - 0.38, -0.04], [0, -0.5, -1], 0.1, 0.014);
+        gem(tot - 0.4, 0.035, 0.018); edgeLine(tot - 0.36, tot - 0.08, 0.1, 0.0035);
+        break; }
+      case 'battleaxe': {
+        // a one-hand double bit with ridged cheeks, a top spike and a rune stone in the socket
+        haft(yG + bk, tot, 0.018); band(yG + 0.05, 0.021);
+        bigAxe(tot - 0.16, 0.34, true);
+        break; }
+      case 'trident': {
+        // three barbed prongs off a crossbar, the middle one longest
+        haft(yG + bk - 0.4, tot - 0.24, 0.018); band(tot - 0.26, 0.024);
+        mk(box, B, [0, tot - 0.22, 0], [0.16, 0.026, 0.03]);
+        for (const [x, l] of [[-0.07, 0.17], [0, 0.24], [0.07, 0.17]]) { mk(cyl, B, [x, tot - 0.22 + l / 2, 0], [0.008, l, 0.008]); mk(cone, B, [x, tot - 0.22 + l + 0.025, 0], [0.016, 0.05, 0.008]); spike([x + (x < 0 ? -0.01 : 0.01), tot - 0.22 + l - 0.03, 0], [x < 0 ? -0.5 : 0.5, -1, 0], 0.03, 0.006); }
+        gem(tot - 0.22, 0.02, 0.014);
+        break; }
+      case 'whip': {
+        // a braided grip and a tapering lash of hide segments ending in a barbed tip (held taut along the stroke)
+        haft(yG + bk, yG + 0.16, 0.018, M.grip); band(yG + 0.17, 0.02);
+        const n = 22, y0 = yG + 0.18, L = tot - y0;
+        for (let i = 0; i < n; i++) { const t = i / n, r = 0.011 * (1 - t * 0.7); mk(cyl, M.trouser ?? M.wood, [Math.sin(t * 3) * 0.02 * t, y0 + (t + 0.5 / n) * L, 0], [r, L / n * 1.05, r]); if (i % 4 === 3) spike([0, y0 + (t + 0.5 / n) * L, 0], [1, -0.4, 0], 0.025, 0.005); }
+        mk(cone, B, [0, tot + 0.02, 0], [0.012, 0.05, 0.006]);
+        break; }
+      case 'pike': case 'handlance': {
+        // a long ash pole (the pike) or a shorter one-hand lance, a leaf head, steel langets and a rondel
+        const pk = w.look === 'pike', hl = pk ? 0.2 : 0.26;
+        haft(yG + bk - (pk ? 0.2 : 0.3), tot - hl, pk ? 0.019 : 0.017);
+        swept([[0, 0], [0.034, hl * 0.35], [0, hl + 0.02], [-0.034, hl * 0.35]], 0.012, B, tot - hl, true);
+        mk(box, B, [0, tot - hl - 0.12, 0], [0.012, 0.24, 0.042]); band(tot - hl - 0.02, 0.024);
+        if (!pk) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 16), B); r.position.y = yG + 0.12; grp.add(r); gem(tot - hl * 0.6, 0.008, 0.01); }
+        else edgeLine(tot - hl * 0.8, tot - 0.04, 0.0, 0.003);
         break; }
       default: haft(0, tot);
     }
     if (EL && w.look !== 'fist') {
       // embers or frost motes ride the striking end of the weapon
-      const n = 26, y0 = ['blade', 'curved', 'falchion', 'rapier'].includes(w.look) ? yG + 0.18 : Math.max(yG, tot - 0.35);
+      const n = 26, y0 = ['blade', 'curved', 'falchion', 'rapier', 'greatsword', 'scimitar', 'whip'].includes(w.look) ? yG + 0.18 : Math.max(yG, tot - 0.35);
       const pos = new Float32Array(n * 3), seed = new Float32Array(n);
       for (let i = 0; i < n; i++) seed[i] = Math.random();
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -439,13 +665,24 @@ export class FighterView {
       this.moteSpan = [y0, tot]; this.moteSeed = seed;
     }
     this.weaponGrp = grp; this.g.add(grp);
+    // the swing trail: a ribbon between the striking end and the tip, over the last few frames, fading behind
+    if (!this.trail && w.look !== 'fist') {
+      const N = this.TRAIL_N = 12, geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3));
+      const idx = []; for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } geo.setIndex(idx);
+      this.trail = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      this.trail.frustumCulled = false; this.g.add(this.trail);
+      this.trailHist = []; this.trailCol = new THREE.Color(EL ? EL.mote : '#ffe6c8');
+    }
   }
 
-  buildShield(sh, ins) {
+  buildShield(sh, ins, facing = 'wood') {
     if (!sh || sh.radius === 0) { this.shieldGrp = null; return; }
     const R = sh.radius, grp = new THREE.Group();
     const faceMat = new THREE.MeshStandardMaterial({ map: shieldTexture(ins.id, sh.look === 'tower' || sh.id === 'heater' ? 'heater' : 'round'), roughness: 0.8 });
-    const rimMat = this.mats.steel;
+    // the rim and boss are the shield's facing: plain steel on wood, else the metal it is faced with
+    const rimMat = facing !== 'wood' && MATERIAL_LOOK[facing] ? this.armorMaterial(facing) : this.mats.steel;
     let body;
     if (sh.look === 'tower') {
       // knee to crown: a tall rounded-top body shield, centred on the pose
@@ -521,13 +758,16 @@ export class FighterView {
       }
     }
     // hair or helm
-    const bare = !this.helm;
+    // a broken helm is gone: the bare head, hair and face show again
+    const helmOn = !!this.helm && (snap.armorCondition?.head ?? 1) > 0.001;
+    if (this.helm && helmOn !== this._helmOn) { this._helmOn = helmOn; for (const o of this.helmHides ?? []) o.visible = !helmOn; }
+    const bare = !helmOn;
     const hqv = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
     const placeParts = (list, on) => { for (const q of list ?? []) { q.m.visible = on; if (!on) continue; q.m.position.copy(hqv(...q.pos)); q.m.scale.set(...q.sc); q.m.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...q.rot))); } };
-    placeParts(this.hairParts, bare && this.hairStyle !== 'bald'); placeParts(this.faceHairParts, !this.helmClosed);
+    placeParts(this.hairParts, bare && this.hairStyle !== 'bald'); placeParts(this.faceHairParts, !(helmOn && this.helmClosed));
     if (this.hairStyle === 'bald') { this.hair.visible = false; } else
     this.hair.visible = bare; if (bare) { this.hair.position.set(J.head[0], J.head[1] + 0.006, J.head[2]); this.hair.scale.set(0.118, 0.13, 0.126); this.hair.quaternion.copy(hq); }
-    if (this.helm) { this.helm.position.fromArray(J.head); this.helm.quaternion.copy(hq); this.helm.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(hq), 0.004); }
+    if (helmOn) { this.helm.position.fromArray(J.head); this.helm.quaternion.copy(hq); this.helm.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(hq), 0.004); }
     // face + ancestry bits, in the head's local frame
     const loc = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
     this.eyes[0].position.copy(loc(-0.042, 0.015, 0.108)); this.eyes[1].position.copy(loc(0.042, 0.015, 0.108)); this.eyes.forEach((e) => e.scale.setScalar(0.014));
@@ -550,7 +790,21 @@ export class FighterView {
       }
     }
     // armor
-    if (this.cuirass) { place(this.cuirass, [wBase[0], wBase[1] - 0.02, wBase[2]], [cTop[0], cTop[1] + 0.03, cTop[2]], 0.23, 0.17, fwd); for (const [i, p] of [J.shoulderL, J.shoulderR].entries()) { this.pauldron[i].position.set(p[0] + (i ? 0.025 : -0.025), p[1] + 0.025, p[2]); this.pauldron[i].scale.set(0.085, 0.052, 0.085); this.pauldron[i].rotation.set(0, snap.yaw, 0); } }
+    if (this.cuirass) { place(this.cuirass, [wBase[0], wBase[1] - 0.02, wBase[2]], [cTop[0], cTop[1] + 0.03, cTop[2]], 0.23, 0.17, fwd); for (const [i, p] of [J.shoulderL, J.shoulderR].entries()) { this.pauldron[i].position.set(p[0] + (i ? 0.025 : -0.025), p[1] + 0.025, p[2]); this.pauldron[i].scale.set(0.1, 0.06, 0.1); this.pauldron[i].rotation.set(0, snap.yaw, 0);
+        const sx = i ? 1 : -1, side = new THREE.Vector3().crossVectors(Y, fwd).multiplyScalar(-sx);
+        this.lame[i].position.set(p[0] + side.x * 0.045, p[1] - 0.02, p[2] + side.z * 0.045); this.lame[i].scale.set(0.085, 0.04, 0.09); this.lame[i].rotation.set(0, snap.yaw, sx * 0.5);
+        this.rim[i].position.set(p[0] + (i ? 0.025 : -0.025), p[1] + 0.03, p[2]); this.rim[i].scale.set(0.1, 0.1, 0.1); this.rim[i].rotation.set(Math.PI / 2, 0, 0); }
+      place(this.gorget, lerp(J.neck, J.chest, 0.25), lerp(J.neck, J.head, 0.25), 0.085);
+      // the cloak: hangs down the back along the trunk, swings with the stride and drags behind a lunge
+      const dn = [J.pelvis[0] - J.neck[0], J.pelvis[1] - J.neck[1], J.pelvis[2] - J.neck[2]], dl = Math.hypot(...dn) || 1;
+      const sw = (snap.stepAmp ?? 0) * 0.6 + 0.08;
+      this.cloak.forEach((c, i) => {
+        const t = (i + 0.5) / this.cloak.length, sh = lerp(J.shoulderL, J.shoulderR, 0.12 + t * 0.76);
+        const top = [sh[0] - fwd.x * 0.1, sh[1] + 0.01, sh[2] - fwd.z * 0.1], flutter = Math.sin(time * 3.1 + c.ph + (snap.walkPhase ?? 0)) * sw;
+        const out = 0.08 + flutter * 0.1, L = c.len;
+        const bot = [top[0] + dn[0] / dl * L - fwd.x * out, Math.max(0.02, top[1] + dn[1] / dl * L), top[2] + dn[2] / dl * L - fwd.z * out];
+        place(c.m, top, bot, 0.085, 0.008, fwd);
+      }); }
     if (this.cuisse) for (const [i, s] of ['L', 'R'].entries()) {
       place(this.cuisse[i], J[`hip${s}`], lerp(J[`hip${s}`], J[`knee${s}`], 0.95), 0.105); place(this.greave[i], lerp(J[`knee${s}`], J[`ankle${s}`], 0.05), lerp(J[`knee${s}`], J[`ankle${s}`], 0.95), 0.075); dot3(this.cop[i], J[`knee${s}`], 0.082);
     }
@@ -560,6 +814,22 @@ export class FighterView {
     this.weaponGrp.position.copy(_a);
     _z.copy(fwd).addScaledVector(_d, -fwd.dot(_d)); if (_z.lengthSq() < 1e-4) _z.set(0, 0, 1); _z.normalize(); _x.crossVectors(_d, _z).normalize();
     _m.makeBasis(_x, _d, _z); this.weaponGrp.quaternion.setFromRotationMatrix(_m);
+    if (this.trail) {
+      // keep the last frames of the blade's sweep; brighter while it moves fast, gone when it rests
+      const H = this.trailHist, tip = [W.b[0], W.b[1], W.b[2]], mid = [W.a[0] + (W.b[0] - W.a[0]) * 0.45, W.a[1] + (W.b[1] - W.a[1]) * 0.45, W.a[2] + (W.b[2] - W.a[2]) * 0.45];
+      const prev = H[0], sp = prev && dt > 0 ? Math.hypot(tip[0] - prev.t[0], tip[1] - prev.t[1], tip[2] - prev.t[2]) / Math.max(dt, 1 / 120) : 0;
+      if (dt > 0) { H.unshift({ t: tip, m: mid, k: Math.min(1, Math.max(0, (sp - 3.5) / 6)) }); if (H.length > this.TRAIL_N) H.pop(); }
+      const P = this.trail.geometry.attributes.position.array, C = this.trail.geometry.attributes.color.array, c = this.trailCol;
+      let any = false;
+      for (let i = 0; i < this.TRAIL_N; i++) {
+        const h = H[Math.min(i, H.length - 1)]; if (!h) break;
+        const f = h.k * (1 - i / this.TRAIL_N) ** 1.6 * 0.8; if (f > 0.02) any = true;
+        P.set(h.t, i * 6); P.set(h.m, i * 6 + 3);
+        C[i * 6] = c.r * f; C[i * 6 + 1] = c.g * f; C[i * 6 + 2] = c.b * f; C[i * 6 + 3] = 0; C[i * 6 + 4] = 0; C[i * 6 + 5] = 0;
+      }
+      this.trail.visible = any && H.length > 2;
+      this.trail.geometry.attributes.position.needsUpdate = true; this.trail.geometry.attributes.color.needsUpdate = true;
+    }
     // shield
     if (this.shieldGrp) {
       const S = pose.shield;

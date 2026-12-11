@@ -31,9 +31,9 @@ function sandTexture(F = MAPS.coliseum.floor) {
       g.fillStyle = `hsla(${F.hue[0] + r() * F.hue[1]},${F.sat[0] + r() * F.sat[1]}%,${l}%,${0.12 + r() * 0.2})`;
       g.fillRect(x, y, s, s);
     }
-    // raked arcs and old scuffs
+    // raked arcs and old scuffs (the wastes are never raked)
     g.lineCap = 'round';
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < (F.grit ? 0 : 90); i++) {
       g.strokeStyle = `rgba(${r() < 0.5 ? F.rake[0] : F.rake[1]},${0.05 + r() * 0.09})`;
       g.lineWidth = 1 + r() * 4;
       g.beginPath(); g.arc(w / 2 + (r() - 0.5) * 120, h / 2 + (r() - 0.5) * 120, 80 + r() * 420, r() * TAU, r() * TAU); g.stroke();
@@ -52,6 +52,11 @@ function sandTexture(F = MAPS.coliseum.floor) {
         for (let k = 0; k < 4; k++) { g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 8, y - 3 - r() * 7); g.stroke(); }
       }
       g.globalAlpha = 1;
+    }
+    if (F.grit) {     // wind ripples, dark grit and a few dried stains: the wastes are not raked
+      for (let i = 0; i < 260; i++) { const y = r() * h, x = r() * w, L = 40 + r() * 160; g.strokeStyle = `rgba(${r() < 0.6 ? F.rake[0] : F.rake[1]},${0.06 + r() * 0.1})`; g.lineWidth = 1 + r() * 2; g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + L * 0.3, y - 6, x + L * 0.7, y + 6, x + L, y + (r() - 0.5) * 8); g.stroke(); }
+      for (let i = 0; i < 5000; i++) { g.fillStyle = `rgba(20,8,4,${0.1 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
+      for (let i = 0; i < 14; i++) { const x = r() * w, y = r() * h, gr = g.createRadialGradient(x, y, 0, x, y, 20 + r() * 50); gr.addColorStop(0, 'rgba(60,10,6,0.28)'); gr.addColorStop(1, 'rgba(60,10,6,0)'); g.fillStyle = gr; g.fillRect(x - 80, y - 80, 160, 160); }
     }
     if (F.pebbles) {  // mountain gravel
       for (let i = 0; i < 1600; i++) { const l = 20 + r() * 45; g.fillStyle = `hsla(30,${3 + r() * 6}%,${l}%,0.7)`; g.beginPath(); g.ellipse(r() * w, r() * h, 1.5 + r() * 3.5, 1 + r() * 2.5, r() * TAU, 0, TAU); g.fill(); }
@@ -256,10 +261,144 @@ function buildEdge(arena, M, radius, rnd, setting, { stoneA }) {
   }
 }
 
+// ---- the wastes: dunes, a pale moon, far crags, a wreck, a ruined keep and a field of the fallen ----------------
+// All original, plain geometry: nothing here is modelled on any game's place or props.
+function buildWastes(arena, scene, M, radius, rnd) {
+  const put = (mesh, x, y, z, shadow = true) => { mesh.position.set(x, y, z); mesh.castShadow = shadow; mesh.receiveShadow = true; arena.add(mesh); return mesh; };
+  // rolling dunes: a big displaced plane, flat where the fight is and swelling away from it
+  const sandTex = sandTexture(M.floor); sandTex.repeat.set(26, 26);
+  const g = new THREE.PlaneGeometry(200, 200, 160, 160); g.rotateX(-Math.PI / 2);
+  const v = g.attributes.position;
+  for (let i = 0; i < v.count; i++) {
+    const x = v.getX(i), z = v.getZ(i), d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14));
+    const dune = Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35;
+    v.setY(i, -0.02 + k * k * (dune * 0.7 + 0.9 + d * 0.012));
+  }
+  g.computeVertexNormals();
+  const dunes = put(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sandTex, color: '#e8c8b0', roughness: 1 })), 0, 0, 0, false);
+  dunes.name = 'dunes';
+  const groundAt = (x, z) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14)); return -0.02 + k * k * ((Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35) * 0.7 + 0.9 + d * 0.012); };
+
+  const iron = new THREE.MeshStandardMaterial({ color: '#4a4440', roughness: 0.55, metalness: 0.75 });
+  const rust = new THREE.MeshStandardMaterial({ color: '#5a3020', roughness: 0.85, metalness: 0.35 });
+  const bone = new THREE.MeshStandardMaterial({ color: '#cdbfa4', roughness: 0.9 });
+  const darkWood = new THREE.MeshStandardMaterial({ color: '#2e1e16', roughness: 1 });
+  const cloth = new THREE.MeshStandardMaterial({ color: '#4a1a14', roughness: 1, side: THREE.DoubleSide });
+
+  // the field of the fallen: blades stuck point-down, spears leaning, shields, skulls and ribs half buried
+  const N = M.graveyard ?? 60;
+  for (let i = 0; i < N; i++) {
+    const a = rnd() * TAU, rr = radius + 1.0 + Math.pow(rnd(), 0.7) * 26, x = Math.cos(a) * rr, z = Math.sin(a) * rr, y = groundAt(x, z), t = rnd();
+    const grp = new THREE.Group(); grp.position.set(x, y, z); grp.rotation.y = rnd() * TAU; arena.add(grp);
+    const add = (geo, mat, px, py, pz) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = rr < 16; grp.add(m); return m; };
+    if (t < 0.38) {        // a sword thrust into the sand, tilted
+      const L = 0.7 + rnd() * 0.6; grp.rotation.x = (rnd() - 0.5) * 0.7; grp.rotation.z = (rnd() - 0.5) * 0.7;
+      add(new THREE.BoxGeometry(0.06, L, 0.012), rnd() < 0.5 ? iron : rust, 0, L / 2 - 0.25, 0);
+      add(new THREE.BoxGeometry(0.24, 0.035, 0.04), rust, 0, L - 0.25, 0); add(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 6), darkWood, 0, L - 0.13, 0);
+      if (rnd() < 0.3) { const rag = add(new THREE.PlaneGeometry(0.12, 0.4), cloth, 0.03, L - 0.42, 0); rag.rotation.z = 0.2; }
+    } else if (t < 0.58) { // a spear or polearm, leaning hard
+      const L = 1.6 + rnd() * 1.2; grp.rotation.z = 0.5 + rnd() * 0.6;
+      add(new THREE.CylinderGeometry(0.02, 0.022, L, 6), darkWood, 0, L / 2 - 0.3, 0); add(new THREE.ConeGeometry(0.04, 0.24, 4), rust, 0, L - 0.18, 0);
+      if (rnd() < 0.5) { const f = add(new THREE.PlaneGeometry(0.3, 0.5, 3, 3), cloth, 0.16, L - 0.55, 0); f.rotation.y = 0.3; }
+    } else if (t < 0.7) {  // a round shield face-down, half swallowed
+      const s = add(new THREE.CylinderGeometry(0.32 + rnd() * 0.12, 0.32, 0.05, 14), rnd() < 0.5 ? darkWood : rust, 0, 0.02, 0); s.rotation.set(0.4 + rnd() * 0.6, 0, (rnd() - 0.5) * 0.6);
+      add(new THREE.SphereGeometry(0.06, 8, 6), iron, 0, 0.12, 0);
+    } else if (t < 0.86) { // a skull and a scatter of long bones
+      const sk = add(new THREE.SphereGeometry(0.1, 10, 8), bone, 0, 0.04, 0); sk.scale.set(1, 0.85, 1.2);
+      add(new THREE.BoxGeometry(0.1, 0.05, 0.08), bone, 0, -0.02, 0.08);
+      for (let k = 0; k < 3; k++) { const b = add(new THREE.CylinderGeometry(0.02, 0.025, 0.4, 6), bone, (rnd() - 0.5) * 0.6, 0.02, (rnd() - 0.5) * 0.6); b.rotation.set(Math.PI / 2, 0, rnd() * TAU); }
+    } else {               // a ribcage arching out of the sand
+      for (let k = 0; k < 6; k++) { const rib = add(new THREE.TorusGeometry(0.22 - k * 0.012, 0.016, 5, 12, Math.PI), bone, 0, 0, -0.25 + k * 0.1); rib.rotation.y = 0; }
+      const sp = add(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 6), bone, 0, 0.02, 0); sp.rotation.x = Math.PI / 2;
+      grp.rotation.z = (rnd() - 0.5) * 0.4; grp.scale.setScalar(1 + rnd() * 1.4);
+    }
+  }
+  // a few huge bones far out: something enormous died here once
+  for (let i = 0; i < 4; i++) {
+    const a = rnd() * TAU, rr = 24 + rnd() * 16, x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+    const grp = new THREE.Group(); grp.position.set(x, groundAt(x, z) - 0.5, z); grp.rotation.y = rnd() * TAU; arena.add(grp);
+    for (let k = 0; k < 7; k++) { const rib = new THREE.Mesh(new THREE.TorusGeometry(3.2 - k * 0.2, 0.18, 6, 16, Math.PI * 0.9), bone); rib.position.z = -3 + k * 1.0; rib.rotation.z = 0.15; rib.castShadow = true; grp.add(rib); }
+  }
+
+  // the wreck: a great broken hull on its side in the dunes, ribs showing where the planks have gone
+  if (M.wreck) {
+    const a = 2.3, rr = 46, wx = Math.cos(a) * rr, wz = Math.sin(a) * rr, hull = new THREE.Group();
+    hull.position.set(wx, groundAt(wx, wz) - 1.5, wz); hull.rotation.set(0.12, a + 0.6, 0.38); arena.add(hull);
+    const hm = new THREE.MeshStandardMaterial({ color: '#2a1a14', roughness: 1, side: THREE.DoubleSide, flatShading: true });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(6, 18, 10, 0, Math.PI * 1.25, Math.PI / 2, Math.PI / 2), hm); shell.scale.set(3.2, 1.2, 1); shell.rotation.y = -Math.PI * 0.12; hull.add(shell);
+    for (let k = 0; k < 9; k++) { const rib = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.22, 5, 14, Math.PI * 0.9), hm); rib.position.x = 8 + k * 1.7; rib.rotation.set(0, Math.PI / 2, Math.PI * 1.05); rib.scale.y = 1.2; hull.add(rib); }
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 22, 7), hm); mast.position.set(2, 8, 0); mast.rotation.z = -0.5; hull.add(mast);
+    const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 12, 6), hm); yard.position.set(-2, 14, 0); yard.rotation.set(0.3, 0, 1.2); hull.add(yard);
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(7, 6, 6, 6), cloth); sail.position.set(-1, 11, 0.6); sail.rotation.set(0.3, 0.2, 0.5);
+    const sv = sail.geometry.attributes.position; for (let i = 0; i < sv.count; i++) sv.setZ(i, Math.sin(sv.getX(i) * 0.9) * 0.6 + (rnd() - 0.5) * 0.4); hull.add(sail);
+  }
+
+  // a ruined keep on the far ridge: broken towers and a curtain wall, read only as a silhouette through the haze
+  if (M.castle) {
+    const a = M.storm ? 0.9 : -0.9, rr = 72, keep = new THREE.Group(), km = new THREE.MeshStandardMaterial({ color: M.stone.column, roughness: 1, flatShading: true });
+    keep.position.set(Math.cos(a) * rr, 6, Math.sin(a) * rr); keep.lookAt(0, 6, 0); arena.add(keep);
+    const crag = new THREE.Mesh(new THREE.ConeGeometry(16, 18, 7), km); crag.position.y = -6; keep.add(crag);
+    const tower = (x, h, w) => { const t = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.85, w, h, 8), km); t.position.set(x, 2 + h / 2, 0); keep.add(t); const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 1.1, h * 0.35, 8), km); roof.position.set(x, 2 + h + h * 0.17, 0); if (rnd() < 0.6) keep.add(roof); };
+    tower(0, 22, 2.2); tower(-6, 14, 1.6); tower(6.5, 11, 1.5); tower(-11, 8, 1.2); tower(10, 16, 1.3);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 6, 2), km); wall.position.y = 4; keep.add(wall);
+    for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1, 2), km); m.position.set(-12 + i * 2.2, 7.5, 0); if (rnd() < 0.75) keep.add(m); }
+  }
+
+  // tall wind-cut crags ringing the far edge
+  const P = M.peaks;
+  if (P?.crag) {
+    const cm = new THREE.MeshStandardMaterial({ color: P.color, roughness: 1, flatShading: true }), prng = mulberry(91);
+    for (let i = 0; i < P.n; i++) {
+      const a = (i / P.n) * TAU + (prng() - 0.5) * 0.5, rr = P.r[0] + prng() * (P.r[1] - P.r[0]), h = P.h[0] + prng() * (P.h[1] - P.h[0]);
+      const geo = new THREE.CylinderGeometry(h * P.w * 0.45, h * P.w, h, 7, 6); const gv = geo.attributes.position;
+      for (let k = 0; k < gv.count; k++) { const kk = 0.75 + prng() * 0.5; gv.setX(k, gv.getX(k) * kk); gv.setZ(k, gv.getZ(k) * kk); }
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, cm); m.position.set(Math.cos(a) * rr, h / 2 - 2, Math.sin(a) * rr); m.rotation.set((prng() - 0.5) * 0.15, prng() * TAU, (prng() - 0.5) * 0.15); arena.add(m);
+    }
+  }
+
+  // the moon: a pale disc with soft craters and a halo, hung low in the daylight sky (no fog, so the haze can't eat it)
+  if (M.moon) {
+    const Mo = M.moon;
+    const tex = canvasTex(256, 256, (c, w, h) => {
+      const halo = c.createRadialGradient(128, 128, 40, 128, 128, 128); halo.addColorStop(0, Mo.glow); halo.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = halo; c.fillRect(0, 0, w, h);
+      const disc = c.createRadialGradient(110, 108, 10, 128, 128, 56); disc.addColorStop(0, '#ffffff'); disc.addColorStop(1, Mo.color);
+      c.fillStyle = disc; c.beginPath(); c.arc(128, 128, 56, 0, TAU); c.fill();
+      const r2 = mulberry(5); for (let i = 0; i < 26; i++) { const a = r2() * TAU, d = r2() * 46; c.fillStyle = `rgba(150,160,170,${0.12 + r2() * 0.2})`; c.beginPath(); c.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 2 + r2() * 9, 0, TAU); c.fill(); }
+    });
+    const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false, depthWrite: false }));
+    const az = Mo.at[0] * TAU, el = Mo.at[1];
+    moon.position.set(Math.cos(az) * 70 * Math.cos(el), 70 * Math.sin(el), Math.sin(az) * 70 * Math.cos(el)); moon.scale.setScalar(Mo.size * 2.2); moon.renderOrder = -1; arena.add(moon);
+  }
+
+  // low drifting haze banks: big soft sprites on the dunes that slowly slide with the wind
+  const hazeTex = canvasTex(128, 64, (c, w, h) => { const gr = c.createRadialGradient(64, 32, 0, 64, 32, 64); gr.addColorStop(0, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  const haze = [];
+  for (let i = 0; i < 26; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: hazeTex, color: M.fog[0], transparent: true, opacity: 0.18 + rnd() * 0.18, depthWrite: false, fog: false }));
+    const a = rnd() * TAU, rr = 14 + rnd() * 40; s.position.set(Math.cos(a) * rr, 0.8 + rnd() * 2.5, Math.sin(a) * rr); s.scale.set(18 + rnd() * 22, 3 + rnd() * 4, 1);
+    arena.add(s); haze.push({ s, v: 0.4 + rnd() * 0.8 });
+  }
+
+  // storm: a far flicker of red lightning lighting the cloud deck now and then
+  let flash = null, flashT = 0, nextFlash = 3;
+  if (M.storm) { flash = new THREE.DirectionalLight('#ff8a7a', 0); flash.position.set(-20, 40, -30); scene.add(flash); }
+  return (time, dt) => {
+    for (const h of haze) { h.s.position.x += h.v * dt; if (h.s.position.x > 60) h.s.position.x = -60; }
+    if (flash) {
+      nextFlash -= dt;
+      if (nextFlash <= 0) { flashT = 0.35; nextFlash = 4 + Math.random() * 9; }
+      if (flashT > 0) { flashT -= dt; flash.intensity = flashT > 0 ? (Math.random() < 0.5 ? 3.5 : 0.6) * (flashT / 0.35) : 0; }
+    }
+  };
+}
+
 export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   const M = MAPS[map] ?? MAPS.coliseum;
   const arena = new THREE.Group(); scene.add(arena);
   const rnd = mulberry(2024);
+  let wastesTick = null;
 
   scene.background = new THREE.Color(M.bg);
   scene.fog = new THREE.FogExp2(M.fog[0], M.fog[1]);
@@ -274,8 +413,9 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
 
   // sand floor
   const sandTex = sandTexture(M.floor);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(radius + 0.6, 96), new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1, metalness: 0 }));
-  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; arena.add(floor);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(radius + 0.6, 96), new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1, metalness: 0, transparent: !!M.grim,
+    alphaMap: M.grim ? canvasTex(256, 256, (g, w, h) => { const gr = g.createRadialGradient(128, 128, 90, 128, 128, 128); gr.addColorStop(0, '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }, { srgb: false }) : null }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.renderOrder = -2; arena.add(floor);
   // worn circle and spawn marks
   const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${M.floor.rake[0]})`), transparent: true, opacity: 0.55 });
   if (M.ring) for (const r of [2.9]) { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.04, r + 0.04, 96), ringMat); m.rotation.x = -Math.PI / 2; m.position.y = 0.004; arena.add(m); }
@@ -299,7 +439,8 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     wall.position.y = 1.02; wall.receiveShadow = true; arena.add(wall);
     const cap = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.8, 0.14, 8, 128), new THREE.MeshStandardMaterial({ color: M.stone.cap, roughness: 0.9 }));
     cap.rotation.x = Math.PI / 2; cap.position.y = 2.12; arena.add(cap);
-  } else buildEdge(arena, M, radius, rnd, setting, { stoneA, stoneB });
+  } else if (setting === 'dunes') wastesTick = buildWastes(arena, scene, M, radius, rnd);
+  else buildEdge(arena, M, radius, rnd, setting, { stoneA, stoneB });
 
   // outer colonnade with a lintel and a dusk sky behind it
   const colMat = new THREE.MeshStandardMaterial({ color: M.stone.column, roughness: 0.9 });
@@ -314,7 +455,7 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     lintel.rotation.x = Math.PI / 2; lintel.position.y = hh + colH - 0.2; arena.add(lintel);
   }
   // open ground beyond the stand, tinted like the map's far floor, so outdoor maps have a horizon to stand on
-  if (M.colonnade === false || !bowlMap) {
+  if ((M.colonnade === false || !bowlMap) && setting !== 'dunes') {
     const gIn = bowlMap ? rr - 0.2 : radius + 0.55, gY = bowlMap ? hh - 0.02 - (M.groundDrop ?? 0) : -0.01;
     const ground = new THREE.Mesh(new THREE.RingGeometry(gIn, 90, 96, 1), new THREE.MeshStandardMaterial({ color: M.ground ?? M.floor.base, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = gY; ground.receiveShadow = true; arena.add(ground);
@@ -483,6 +624,7 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
       }
       p.needsUpdate = true;
     }
+    wastesTick?.(time, dt);
     crowdAcc += dt; if (crowdAcc > 0.066) { crowdAcc = 0; placeCrowd(time); }
   }
 

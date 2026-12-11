@@ -12,6 +12,9 @@
 //           on open ground so the landscape shows); wood = [hue, sat] makes the wall and stand a timber palisade
 //   setting: 'bowl' (coliseum: wall, stands, 900 spectators) or an open edge: rocks, henge, fence, pit, stakes;
 //           onlookers = how many stand on the ground (or the quarry rim at height rim); torches = how many braziers
+//   dunes:  open rust-red sand that rolls away in dunes; moon = a pale disc in the sky; wreck / castle = far
+//           silhouettes; graveyard = how many lost blades, bones and shields lie half buried around the ring;
+//           storm = slow red lightning flickers in the far cloud; grim = the random pick favours it (half the episodes)
 //   motes:  floating particles { n, color, size, opacity, vy:[min,max], drift, top, fall }
 export const MAPS = {
   coliseum: {
@@ -98,6 +101,34 @@ export const MAPS = {
     motes: [{ n: 420, color: '#b8c0b8', size: 0.025, opacity: 0.55, vy: [-1.6, -1.0], drift: 0.08, top: 7, fall: true }],
     crowd: { hue: [0.12, 0.12], sat: [0.1, 0.18], light: [0.12, 0.1] },
   },
+  wastes: {
+    setting: 'dunes', onlookers: 0, torches: 0, tiers: 0, colonnade: false, ground: '#a8582e', grim: true,
+    name: 'Moonwreck Dunes', blurb: 'Rust-red dunes under a pale daylight moon, a wreck half drowned in sand',
+    floor: { base: '#9a5530', hue: [14, 14], sat: [38, 20], light: [26, 26], rake: ['70,30,14', '214,150,104'], paint: '60,20,10', grit: true },
+    stone: { wall: [16, 24, 22], stand: [16, 20, 20], cap: '#4a2a1c', column: '#3a2418' },
+    sky: ['#5c7894', '#a9b8c2', '#e2c6a0', '#b86c40', '#5a2c18'], bg: '#9a8a80', fog: ['#c49a7c', 0.018],
+    light: { hemi: ['#b8c8d8', '#6a2e14', 0.8], sun: ['#ffc890', 3.1, [-10, 6.5, -7]], torch: 0 },
+    moon: { color: '#eef0ec', size: 15, at: [0.6, 0.34], glow: 'rgba(220,232,240,0.45)' },
+    peaks: { n: 9, r: [46, 70], h: [16, 34], w: 0.28, color: '#3a2a26', cap: null, crag: true },
+    wreck: true, castle: true, graveyard: 70,
+    motes: [{ n: 420, color: '#d89a6a', size: 0.035, opacity: 0.55, vy: [-0.02, 0.05], drift: 1.4, top: 3.5 },
+            { n: 90, color: '#fff0d8', size: 0.02, opacity: 0.7, vy: [0.02, 0.08], drift: 0.3, top: 5 }],
+    crowd: { hue: [0.05, 0.03], sat: [0.2, 0.2], light: [0.1, 0.1] },
+  },
+  scarlet: {
+    setting: 'dunes', onlookers: 0, torches: 2, tiers: 0, colonnade: false, ground: '#8a3a2a', grim: true,
+    name: 'Bloodsky Barrens', blurb: 'A field of the fallen under a red storm sky, every blade left where it dropped',
+    floor: { base: '#94584a', hue: [6, 12], sat: [26, 16], light: [26, 24], rake: ['60,22,18', '210,140,120'], paint: '40,10,8', grit: true },
+    stone: { wall: [6, 14, 18], stand: [6, 12, 16], cap: '#3a1a16', column: '#2e1612' },
+    sky: ['#3a0c10', '#8a1c1c', '#d8504a', '#9a3a30', '#3a1210'], bg: '#7a2a24', fog: ['#b04a40', 0.026],
+    light: { hemi: ['#ff9a8a', '#3a1010', 0.85], sun: ['#ffb8a0', 2.4, [8, 9, 6]], torch: 1.1 },
+    moon: null,
+    peaks: { n: 7, r: [48, 70], h: [8, 18], w: 0.35, color: '#2a1210', cap: null, crag: true },
+    wreck: false, castle: true, graveyard: 180, storm: true,
+    motes: [{ n: 500, color: '#e8a090', size: 0.03, opacity: 0.5, vy: [-0.04, 0.03], drift: 1.8, top: 3.5 },
+            { n: 120, color: '#ff6a40', size: 0.03, opacity: 0.85, vy: [0.2, 0.5], drift: 0.4, top: 5 }],
+    crowd: { hue: [0.0, 0.03], sat: [0.2, 0.2], light: [0.1, 0.1] },
+  },
 };
 export const MAP_IDS = Object.keys(MAPS);
 
@@ -106,5 +137,6 @@ export const MAP_IDS = Object.keys(MAPS);
 export function mapFor(param, seed) {
   if (param && MAPS[param]) return param;
   let h = (seed >>> 0) ^ 0x6d2b79f5; h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16;
-  return MAP_IDS[(h >>> 0) % MAP_IDS.length];
+  const u = h >>> 0, grim = MAP_IDS.filter((id) => MAPS[id].grim), rest = MAP_IDS.filter((id) => !MAPS[id].grim);
+  return u % 2 ? grim[(u >>> 1) % grim.length] : rest[(u >>> 1) % rest.length];   // the grim wastes take half the episodes
 }

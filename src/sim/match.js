@@ -10,6 +10,7 @@ import { createReactiveAgent } from '../agents/reactive.js';
 import { buildFor } from './builds.js';
 import { identityOf } from './roster.js';
 import { POTIONS, POTION_IDS, potionCard } from './potions.js';
+import { RANGED, SPELL, SPELL_IDS } from './catalog.js';
 
 export const REPLAY_FORMAT = 'steel-duel-replay';
 export const REPLAY_VERSION = 9;   // 9: long-weapon power shove, shields wear instead of stamina and break by default
@@ -128,8 +129,11 @@ export class Match {
     // potions[side] = { id, why, by } — by: 'engine' when the Steel Duel fight engine's pilot chose it,
     // 'forced' when a test preset fixed it. Never presented as a model's own choice.
     this.potions = replay ? replay.potions ?? { red: null, blue: null } : fixedPotions ?? this.choosePotions();
+    // and a spellbook: SPELL.book spells for this round, picked the same way (any spell, any round)
+    this.spells = replay ? replay.spells ?? { red: null, blue: null } : this.chooseSpells();
     this.world = new World({ seed: this.seed, rules, red: loadouts.red, blue: loadouts.blue, options: this.options,
-      potions: { red: this.potions.red?.id ?? null, blue: this.potions.blue?.id ?? null } });
+      potions: { red: this.potions.red?.id ?? null, blue: this.potions.blue?.id ?? null },
+      spells: { red: this.spells.red?.ids ?? null, blue: this.spells.blue?.ids ?? null } });
     this.controls = { red: [], blue: [] };      // [tick, control] whenever it changes
     this.lastControlJson = { red: '', blue: '' };
     this.decisions = [];                         // agent intents + reasons
@@ -154,6 +158,22 @@ export class Match {
       const raw = typeof a.choosePotion === 'function' ? a.choosePotion(ctx) : null;
       const id = typeof raw === 'string' ? raw : raw?.id;
       out[side] = POTIONS[id] ? { id, why: typeof raw === 'object' ? String(raw.why ?? '') : '', by: a.kind === 'bot' ? 'engine' : 'agent' } : null;
+    }
+    return out;
+  }
+
+  chooseSpells() {
+    const out = {};
+    const cards = SPELL_IDS.map((id) => ({ id, name: RANGED[id].name, area: RANGED[id].area?.kind ?? null, self: !!RANGED[id].self, blurb: RANGED[id].blurb }));
+    for (const side of ['red', 'blue']) {
+      const other = side === 'red' ? 'blue' : 'red';
+      const force = this.sc[side].constraints?.force?.spells;
+      if (Array.isArray(force)) { out[side] = { ids: force.filter((s) => SPELL_IDS.includes(s)).slice(0, SPELL.book), why: 'test preset', by: 'forced' }; continue; }
+      const a = this.agents[side];
+      const ctx = { side, round: this.round, spells: cards, book: SPELL.book, loadout: this.loadouts[side], opponentLoadout: this.loadouts[other], maxTime: this.maxTime };
+      const raw = typeof a.chooseSpells === 'function' ? a.chooseSpells(ctx) : null;
+      const ids = [...new Set((Array.isArray(raw) ? raw : raw?.ids ?? []).filter((s) => SPELL_IDS.includes(s)))].slice(0, SPELL.book);
+      out[side] = ids.length ? { ids, why: Array.isArray(raw) ? '' : String(raw?.why ?? ''), by: a.kind === 'bot' ? 'engine' : 'agent' } : null;
     }
     return out;
   }
@@ -237,7 +257,7 @@ export class Match {
     return {
       format: REPLAY_FORMAT, version: REPLAY_VERSION, rulesId: this.rules.id,
       seed: this.seed, scenario: this.scenario, ...(this.sc.custom ? { scenarioDef: this.sc } : {}), title: this.sc.title, names: this.names, kinds: this.kinds, fallbackFor: this.fallbackFor, identity: this.identity, styles: this.styles, budget: GEAR_BUDGET, decisionTicks: DECISION_TICKS,
-      loadouts: this.loadouts, picks: this.picks, options: this.options, round: this.round, potions: this.potions,
+      loadouts: this.loadouts, picks: this.picks, options: this.options, round: this.round, potions: this.potions, spells: this.spells,
       result: this.result(), controls: this.controls, decisions: this.decisions, events: this.world.events,
     };
   }

@@ -10,6 +10,7 @@ const SHARD_GEOS = [
   new THREE.BoxGeometry(0.7, 0.18, 0.45),
   new THREE.OctahedronGeometry(0.5),
 ];
+const BOX = new THREE.Box3();
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 export class ArmorDebris {
@@ -31,7 +32,7 @@ export class ArmorDebris {
         whole.traverse((o) => { if (o.isMesh) { o.material = fadeable(o.material); o.castShadow = true; } });
         src.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
         whole.visible = true;
-        this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9);
+        this.add(whole, out, rnd(3.2, 5.5), rnd(2.5, 4.5), 9, true);
       }
       // and a spray of shards from it
       const n = Math.max(min, Math.min(shards, Math.round(span * 22)));
@@ -48,9 +49,9 @@ export class ArmorDebris {
     while (this.bits.length > MAX) this.drop(this.bits[0]);
   }
 
-  add(obj, dir, speed, up, spin) {
+  add(obj, dir, speed, up, spin, whole = false) {
     this.scene.add(obj);
-    this.bits.push({ obj, v: new THREE.Vector3(dir.x * speed, up, dir.z * speed), w: new THREE.Vector3(rnd(-spin, spin), rnd(-spin, spin), rnd(-spin, spin)), age: 0, rest: false, lift: 0 });
+    this.bits.push({ obj, whole, v: new THREE.Vector3(dir.x * speed, up, dir.z * speed), w: new THREE.Vector3(rnd(-spin, spin), rnd(-spin, spin), rnd(-spin, spin)), age: 0, rest: false, lift: 0 });
   }
 
   drop(b) {
@@ -69,8 +70,10 @@ export class ArmorDebris {
         b.v.y -= GRAV * dt;
         o.position.addScaledVector(b.v, dt);
         o.rotation.x += b.w.x * dt; o.rotation.y += b.w.y * dt; o.rotation.z += b.w.z * dt;
-        if (o.position.y < FLOOR) {
-          o.position.y = FLOOR;
+        // a whole piece (a helm, a breastplate) lands on its lowest point, not its middle: no floating, no sinking
+        const bottom = b.whole ? (o.updateWorldMatrix(true, true), BOX.setFromObject(o).min.y) : o.position.y;
+        if (bottom < FLOOR) {
+          o.position.y += FLOOR - bottom;
           if (Math.abs(b.v.y) < 1.2) { b.rest = true; b.v.set(0, 0, 0); }
           else { b.v.y = -b.v.y * 0.35; b.v.x *= 0.55; b.v.z *= 0.55; b.w.multiplyScalar(0.5); }
         }
