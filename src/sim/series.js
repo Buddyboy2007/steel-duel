@@ -93,7 +93,7 @@ export class Series {
       const rv = reviewRound(res, this.match.world.events, side);
       reviews[this.colorOf(side)] = { ...rv, side: this.colorOf(side) };
       const agent = this.match.agents?.[side];
-      if (typeof agent?.learn === 'function') agent.learn(rv);
+      if (!SCENARIOS[this.scenario].customCharacters && typeof agent?.learn === 'function') agent.learn(rv);
     }
     const replay = { ...this.match.toReplay(), round: this.n, swapped: this.swapped, reviews, colorOfSide: { red: this.colorOf('red'), blue: this.colorOf('blue') } };
     const row = { n: this.n, winner, simWinner: res.winner, swapped: this.swapped, reason: res.reason, time: res.time, hash: res.hash, result: res, replay, reviews };

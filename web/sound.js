@@ -9,18 +9,27 @@ const listeners = new Set();
 try { muted = sessionStorage.getItem(KEY) === '1'; } catch {}
 function report() { for (const fn of listeners) fn(audioStatus()); }
 
+// the arena's space: every effect sends some of itself to one shared reverb, so blows ring out across the stone
+// (the reference fights tail off over 0.3-0.6 s to -20 dB; the dry synth used to stop dead in 0.1-0.2 s)
+let verb = null;
+function build(c, out) {
+  master = c.createGain(); master.gain.value = muted ? 0 : gainOn;
+  const limiter = c.createDynamicsCompressor();
+  limiter.threshold.value = -15; limiter.knee.value = 12; limiter.ratio.value = 5; limiter.attack.value = .004; limiter.release.value = .22;
+  meter = c.createAnalyser(); meter.fftSize = 512;
+  master.connect(limiter); limiter.connect(meter); meter.connect(out);
+  noiseBuf = c.createBuffer(1, c.sampleRate * .5, c.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // impulse response: 1.6 s of decaying noise, darkened by a one-pole low-pass so the tail is stone, not tin
+  const L = Math.floor(c.sampleRate * 1.6), ir = c.createBuffer(2, L, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const v = ir.getChannelData(ch); let y = 0; for (let i = 0; i < L; i++) { y += ((Math.random() * 2 - 1) - y) * 0.22; v[i] = y * (1 - i / L) ** 3.2 * (i < c.sampleRate * .012 ? i / (c.sampleRate * .012) : 1); } }
+  const cv = c.createConvolver(); cv.buffer = ir; verb = c.createGain(); verb.gain.value = 0.9; verb.connect(cv); cv.connect(master);
+}
 function ensure() {
   if (ctx && ctx.state !== 'closed') return ctx;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
-  ctx = new AC();
-  master = ctx.createGain(); master.gain.value = muted ? 0 : gainOn;
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -15; limiter.knee.value = 12; limiter.ratio.value = 5; limiter.attack.value = .004; limiter.release.value = .22;
-  meter = ctx.createAnalyser(); meter.fftSize = 512;
-  master.connect(limiter); limiter.connect(meter); meter.connect(ctx.destination);
-  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * .5, ctx.sampleRate);
-  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  ctx = new AC(); build(ctx, ctx.destination);
   ctx.addEventListener('statechange', report);
   return ctx;
 }
@@ -58,34 +67,74 @@ export function toggleMute() {
   if (!muted) resumeSound(true); else report();
   return muted;
 }
+let offline = false;
 function ready(){
+  if(offline)return true;
   const a=ensure();
   if(!a||muted)return false;
   if(a.state==='running')return true;
   resumeSound();return false;
 }
 
+const out = (g, send) => { g.connect(master); if (send && verb) { const w = ctx.createGain(); w.gain.value = send; g.connect(w); w.connect(verb); } };
+const jit = (x, k = 0.06) => x * (1 + (Math.random() * 2 - 1) * k);
 // noise burst through a band-pass filter: the body of a strike, a clang, a scrape
-function burst({ dur = 0.12, freq = 1200, q = 1, vol = 0.5, attack = 0.002, sweep = 0 } = {}) {
+function burst({ dur = 0.12, freq = 1200, q = 1, vol = 0.5, attack = 0.002, sweep = 0, at = 0, send = 0, drive = 0 } = {}) {
   if (!ready()) return;
-  const t = ctx.currentTime;
+  const t = ctx.currentTime + at;
   const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  src.playbackRate.value = jit(1, .08);
   const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q;
   f.frequency.setValueAtTime(freq, t);
   if (sweep) f.frequency.exponentialRampToValueAtTime(Math.max(40, freq * sweep), t + dur);
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f); f.connect(g); g.connect(master); src.start(t); src.stop(t + dur + 0.02);
+  let head = f;
+  if (drive) { const ws = ctx.createWaveShaper(), n = 512, cv = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; cv[i] = Math.tanh(x * (1 + drive * 6)); } ws.curve = cv; f.connect(ws); head = ws; }
+  src.connect(f); head.connect(g); out(g, send); src.start(t); src.stop(t + dur + 0.02);
 }
 // a tone that falls in pitch: a thud, a low hit, a gong
-function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) {
+function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine', at = 0, send = 0, attack = 0 } = {}) {
   if (!ready()) return;
-  const t = ctx.currentTime;
+  const t = ctx.currentTime + at;
   const o = ctx.createOscillator(); o.type = type;
   o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-  const g = ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+  const g = ctx.createGain();
+  if (attack) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); } else g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); out(g, send); o.start(t); o.stop(t + dur + 0.02);
+}
+// struck metal: inharmonic partials (the ratios of a thick bar), each dying at its own rate, high ones first
+const BAR = [1, 2.76, 5.40, 8.93, 13.34];
+function metal({ base = 600, vol = 0.2, decay = 0.6, at = 0, send = 0.5, ratios = BAR, bright = 1 } = {}) {
+  if (!ready()) return;
+  const t = ctx.currentTime + at, b = jit(base, .05);
+  ratios.forEach((r, i) => {
+    const f = b * r; if (f > 11000) return;
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.detune.value = (Math.random() * 2 - 1) * 8;
+    const g = ctx.createGain(), v = vol * bright ** i / (1 + i * .55), d = decay / (1 + i * .7);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .0015); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); out(g, send); o.start(t); o.stop(t + d + .02);
+  });
+}
+// the first few milliseconds of any blow: a hard click the ear reads as contact
+const crack = (vol = .5, at = 0, freq = 3800) => burst({ dur: .014, freq, q: .7, vol, attack: .0006, at, send: .25 });
+// mail and plates jingling as a body is thrown about: a scatter of tiny metal ticks
+function clatter(n = 6, span = .25, vol = .06, at = 0) {
+  for (let i = 0; i < n; i++) metal({ base: 900 + Math.random() * 1400, vol: vol * (1 - i / n * .5), decay: .07 + Math.random() * .1, at: at + Math.random() * span, send: .3, ratios: [1, 2.76, 5.4], bright: .55 });
+}
+// air torn by a blade: band-passed noise that rises and falls past the ear; heavier weapons sit lower and last longer
+function swish({ mass = 1.5, vol = .2, at = 0 } = {}) {
+  if (!ready()) return;
+  const k = Math.min(1, Math.max(0, (mass - .5) / 4)), dur = .2 + k * .22, lo = 420 - k * 250, hi = 1500 - k * 800;
+  const t = ctx.currentTime + at;
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.6 + k;
+  f.frequency.setValueAtTime(lo, t); f.frequency.exponentialRampToValueAtTime(hi, t + dur * .55); f.frequency.exponentialRampToValueAtTime(lo * .8, t + dur);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * .5); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f); f.connect(g); out(g, .3); src.start(t); src.stop(t + dur + .02);
+  if (k > .35) tone({ f0: 70 + 40 * k, f1: 45, dur, vol: vol * .9 * k, attack: dur * .45, at, send: .2 });
 }
 
 // Recorded effects from web/sfx/ (local only, kept out of the public repo). Each name has a few takes, picked
@@ -94,24 +143,40 @@ function tone({ f0 = 180, f1 = 60, dur = 0.25, vol = 0.4, type = 'sine' } = {}) 
 const SAMPLES = { kick: 3, hit: 3, block: 2, parry: 1, break: 1, mmapunch: 3, mmaheavy: 3, shot: 10 };
 const SPELLS = ['fireball', 'iceball', 'lightning', 'hail', 'aero', 'bio', 'quake', 'holy', 'meteor', 'drain', 'blizzard', 'eruption', 'mend'];
 const buffers = {};
+const cuePlays = { ref_slash: 0, ref_magic: 0 };
+const BRIGHT_SPELLS = new Set(['lightning', 'iceball', 'hail', 'blizzard', 'holy', 'aero']);
+// Provide read-only local diagnostics for checking an isolated game window.
+export const recordedCueStatus = () => Object.fromEntries(Object.keys(cuePlays)
+  .map((key) => [key, { loaded: !!buffers[key]?.length, plays: cuePlays[key] }]));
+// Use existing local recorded takes on this PC; keep synthesis elsewhere and whenever a take is absent.
+const sfxMode = new URLSearchParams(location.search).get('sfx');
+const REC = sfxMode === 'rec' || (sfxMode == null && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
 let loading = false;
 function loadSamples() {
-  if (loading || !ctx) return; loading = true;
+  if (!REC || loading || !ctx) return; loading = true;
+  const audio = ctx;
+  const decode = (b) => b && audio.decodeAudioData(b);
+  // Begin decoding the featured recordings ahead of the legacy sample bank.
+  for (const id of Object.keys(cuePlays)) {
+    fetch(new URL(`./sfx/${id}.ogg`, import.meta.url)).then(r => r.ok ? r.arrayBuffer() : null)
+      .then(decode).then(b => { if (b) buffers[id] = [b]; }).catch(() => {});
+  }
   for (const [name, n] of Object.entries(SAMPLES)) {
     for (let i = 1; i <= n; i++) {
       fetch(new URL(`./sfx/${name}${i}.ogg`, import.meta.url)).then((r) => (r.ok ? r.arrayBuffer() : null))
-        .then((b) => b && ctx.decodeAudioData(b)).then((buf) => { if (buf) (buffers[name] ??= []).push(buf); })
+        .then(decode).then((buf) => { if (buf) (buffers[name] ??= []).push(buf); })
         .catch(() => {});
     }
   }
   // one recorded voice per spell: sfx/spell_<id>.ogg
   for (const id of SPELLS) {
     fetch(new URL(`./sfx/spell_${id}.ogg`, import.meta.url)).then((r) => (r.ok ? r.arrayBuffer() : null))
-      .then((b) => b && ctx.decodeAudioData(b)).then((buf) => { if (buf) buffers[`spell_${id}`] = [buf]; })
+      .then(decode).then((buf) => { if (buf) buffers[`spell_${id}`] = [buf]; })
       .catch(() => {});
   }
 }
 function sample(name, vol = 0.9, spread = 0.06) {
+  if (!REC) return false;
   if (!ready()) return true;
   loadSamples();
   const takes = buffers[name];
@@ -120,39 +185,88 @@ function sample(name, vol = 0.9, spread = 0.06) {
   src.playbackRate.value = 1 + (Math.random() * 2 - 1) * spread;
   const g = ctx.createGain(); g.gain.value = vol;
   src.connect(g); g.connect(master); src.start();
+  if (Object.hasOwn(cuePlays, name)) cuePlays[name]++;
   return true;
 }
 
 
+// a scatter of short dry snaps: fire spitting, lightning arcing, ice cracking
+function crackle(n = 10, span = .3, freq = 3000, vol = .12, at = 0) {
+  for (let i = 0; i < n; i++) burst({ dur: .008 + Math.random() * .02, freq: jit(freq, .35), q: 1.5, vol: vol * (.4 + Math.random() * .6), attack: .0008, at: at + Math.random() ** 1.6 * span, send: .35 });
+}
+// a low roar of flame: noise through a low-pass that opens and closes, saturated so it sounds thick
+function roar({ dur = 1, vol = .35, at = 0, top = 900 } = {}) {
+  if (!ready()) return;
+  const t = ctx.currentTime + at, src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = .9;
+  f.frequency.setValueAtTime(140, t); f.frequency.exponentialRampToValueAtTime(top, t + dur * .25); f.frequency.exponentialRampToValueAtTime(120, t + dur);
+  const g = ctx.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * .18); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  src.connect(f); f.connect(g); out(g, .6); src.start(t); src.stop(t + dur + .02);
+}
+
 // the effects the match actually makes
 export const sfx = {
   // a kick, punch or shield bash landing on the body
-  kick() { if (!sample('kick', 0.85)) this.hit(8); },
+  kick() {
+    if (sample('kick', 0.85)) return;
+    crack(.3, 0, 2000);
+    tone({ f0: jit(145), f1: 60, dur: .22, vol: .62, send: .45 });   // a boot or a shield rim into a chest
+    burst({ dur: .08, freq: jit(320), q: .9, vol: .42, sweep: .6, drive: .3, send: .3 });
+    clatter(3, .12, .03, .01);
+  },
   // MMA: a bare-fist punch landing, and the heavy ones (kicks, grapples, throws, the choke going on)
   mmaPunch() { if (!sample('mmapunch', 0.9, 0.08)) this.kick(); },
   mmaHeavy() { if (!sample('mmaheavy', 0.95, 0.05)) this.kick(); },
   // steel meeting steel: a weapon blocked on a weapon
   weaponClash() { if (!sample('hit', 0.8, 0.1)) this.clang(); },
   // a blow on a raised shield
-  shieldBlock() { if (!sample('block', 0.9)) this.block(); },
+  shieldBlock(material = 'wood') {
+    if (!sample('block', 0.9)) this.block();
+    // The impact transient stays shared, while the facing supplies its own short resonance.
+    if (['bronze', 'iron', 'gold', 'steel', 'stormsteel', 'mithril', 'netherite'].includes(material))
+      metal({ base: jit(material === 'netherite' ? 340 : 510, .08), vol: .10, decay: .55, send: .35, bright: .8 });
+    else if (['emerald', 'sapphire', 'ruby', 'diamond'].includes(material))
+      metal({ base: jit(1050, .08), vol: .07, decay: .7, send: .4, bright: 1 });
+  },
   // a parry, or a counter-strike landing off a block
-  parry() { if (!sample('parry', 0.95, 0.04)) this.clang(); },
+  parry() {
+    if (sample('parry', 0.95, 0.04)) return;
+    crack(.6, 0, 5200);
+    metal({ base: jit(820, .08), vol: .2, decay: 1.2, send: .4, bright: .95 });   // the long bright ring of a clean deflection
+    burst({ dur: .32, freq: 6200, q: 2.5, vol: .12, sweep: .5, at: .01, send: .5 });
+    tone({ f0: 190, f1: 110, dur: .1, vol: .3, send: .3 });
+    metal({ base: jit(560), vol: .05, decay: .45, at: .045, send: .35 });   // the blade it turned aside, bouncing off
+  },
   // a shield or armour piece gives way
   shatter() { if (!sample('break', 1, 0.03)) this.break(); },
-  // a strike that lands: louder and lower the harder it hits
+  slashContact(damage, counter = false) {
+    // The recorded transient leads rather than competing with a louder full-strength hit.
+    if (sample('ref_slash', Math.min(1.15, .92 + (damage || 0) * .009), .035)) {
+      if (counter) metal({ base: 780, vol: .07, decay: .52, at: .038, send: .32 });
+      else if (damage >= 14) tone({ f0: 101, f1: 42, dur: .24, vol: .14, at: .032, send: .3 });
+      return;
+    }
+    this.hit(damage);
+  },
+  // a strike that lands. Modelled on the measured shape of the reference fights' blows: a click under 15 ms, a body
+  // centred near 100-150 Hz, a wet mid crunch, armour rattling, and a stone-room tail. Harder blows: lower and longer.
   hit(damage = 10) {
-    // a heavy blow lands with weight: a sub-bass thump and a wet crunch under the recorded strike
-    if ((damage || 0) >= 14) { tone({ f0: 75, f1: 32, dur: 0.45, vol: Math.min(0.7, 0.3 + damage / 60) }); burst({ dur: 0.14, freq: 420, q: 0.9, vol: 0.35, sweep: 0.5 }); }
     if (sample('hit', Math.min(1, 0.55 + (damage || 10) / 40), 0.08)) return;
-    const k = Math.min(1.6, 0.6 + (damage || 10) / 20);
-    burst({ dur: 0.1, freq: 900 * k, q: 1.2, vol: 0.5 });
-    tone({ f0: 160 / k, f1: 55, dur: 0.18, vol: 0.25 });
+    const k = Math.min(1.6, Math.max(.35, (damage || 10) / 14));
+    crack(.45 + .2 * k);
+    tone({ f0: jit(175), f1: 70, dur: .2 + .1 * k, vol: .5 + .15 * k, send: .55 });
+    burst({ dur: .07 + .05 * k, freq: jit(1150), q: 1.1, vol: .38 + .1 * k, sweep: .55, drive: .6, send: .3 });
+    burst({ dur: .3, freq: 380, q: .8, vol: .14 * k, sweep: .6, at: .008, send: .6 });
+    clatter(3 + Math.round(k * 2), .16, .035 * k, .01);
+    if (k >= 1) tone({ f0: 125, f1: 48, dur: .45 + .15 * k, vol: Math.min(.55, .2 + .18 * k), send: .6 });
   },
   thunder() {
-    // Bright crack up front, bass tail underneath, both through the same limiter as the recorded takes.
-    burst({dur:.24,freq:2300,q:.56,vol:.48,sweep:.16});
-    tone({f0:105,f1:32,dur:.72,vol:.36});
-    burst({dur:.84,freq:155,q:.62,vol:.22,sweep:.45,attack:.04});
+    // Original layered thunder: sharp discharge, audible low mids and a rolling stone-room tail.
+    crack(.56, 0, 5900);
+    burst({dur:.19,freq:2800,q:.58,vol:.43,sweep:.16,send:.25});
+    tone({f0:126,f1:43,dur:.66,vol:.42,send:.38});
+    burst({dur:.45,freq:250,q:.65,vol:.23,sweep:.52,attack:.033,at:.045,send:.54});
+    tone({f0:77,f1:32,dur:.85,vol:.20,attack:.08,at:.14,send:.42});
   },
   groundSlam(power = 1) {
     const k = Math.min(1, Math.max(.2, power));
@@ -162,24 +276,61 @@ export const sfx = {
     burst({ dur:.48, freq:1500, q:1.2, vol:.14*k, sweep:.42, attack:.04 });
   },
   // steel on steel: a bright ring
-  clang(vol = 0.35) { burst({ dur: 0.35, freq: 2600, q: 6, vol, sweep: 0.7 }); tone({ f0: 900, f1: 700, dur: 0.3, vol: 0.12, type: 'triangle' }); },
+  clang(vol = 0.35) {
+    crack(vol * 1.4, 0, 4500);
+    metal({ base: jit(540, .1), vol: vol * .5, decay: .8, send: .35, bright: .9 });
+    tone({ f0: 160, f1: 95, dur: .12, vol: vol * .7, send: .3 });
+    burst({ dur: .26, freq: 5200, q: 3, vol: vol * .28, sweep: .55, at: .006, send: .4 });   // the edges grinding apart
+  },
   // a blow on a raised shield: a flat knock plus a scrape
-  block() { burst({ dur: 0.16, freq: 700, q: 2, vol: 0.45 }); tone({ f0: 240, f1: 120, dur: 0.14, vol: 0.2 }); },
+  block() {
+    crack(.35, 0, 2600);
+    tone({ f0: jit(135), f1: 68, dur: .26, vol: .62, type: 'triangle', send: .5 });   // the boards of the shield
+    burst({ dur: .09, freq: jit(480), q: 1.6, vol: .48, sweep: .7, drive: .4, send: .35 });
+    metal({ base: jit(310), vol: .1, decay: .4, send: .5, ratios: [1, 2.4, 4.1], bright: .7 });   // the iron rim
+    clatter(2, .1, .03, .02);
+  },
   // a swing or a shove through the air
-  whoosh(speed = 1) { burst({ dur: 0.18, freq: 500 * speed, q: 0.8, vol: 0.18, sweep: 2.4, attack: 0.04 }); },
+  whoosh(speed = 1) { swish({ mass: 3 / Math.max(.5, speed), vol: .2 }); },
+  // a weapon coming round on its release: the heavier it is, the deeper and longer the rush of air
+  lashSwing() {
+    swish({ mass: .55, vol: .18 });
+    burst({ dur: .032, freq: 3400, q: .75, vol: .34, attack: .001, at: .055, send: .18 });
+  },
+  swing(mass = 1.5) { swish({ mass, vol: .24 + Math.min(.1, mass * .02) }); },
   // a body hits the sand
-  knockdown() { tone({ f0: 110, f1: 40, dur: 0.35, vol: 0.5 }); burst({ dur: 0.25, freq: 300, q: 0.7, vol: 0.4 }); },
+  knockdown() {
+    tone({ f0: 105, f1: 38, dur: .45, vol: .6, send: .45 });
+    burst({ dur: .28, freq: 280, q: .7, vol: .42, sweep: .6, send: .4 });
+    clatter(7, .32, .03, .02);   // the armour landing a beat after the body
+    tone({ f0: 80, f1: 40, dur: .25, vol: .16, at: .17, send: .4 });   // and the second bounce
+  },
   // a shield or armour gives way
-  break() { burst({ dur: 0.45, freq: 1800, q: 1.5, vol: 0.5, sweep: 0.25 }); },
+  break() {
+    crack(.6, 0, 3000);
+    burst({ dur: .4, freq: 1800, q: 1.2, vol: .42, sweep: .25, drive: .8, send: .45 });
+    metal({ base: jit(700), vol: .16, decay: .5, send: .6 });
+    clatter(10, .45, .055, .04);
+  },
   // a ranged shot leaving: each kind its own sound
   shot(kind) {
-    if (SPELLS.includes(kind) && sample(`spell_${kind}`, 0.9, 0.04)) return;   // the spell's own recorded voice
+    if (SPELLS.includes(kind)) {
+      // The bright capture suits cold/electric casts; fire, quake, and the others keep their own distinct voice.
+      if (BRIGHT_SPELLS.has(kind) && sample('ref_magic', 1.03, .025)) {
+        sample(`spell_${kind}`, .24, .04);
+        return;
+      }
+      if (sample(`spell_${kind}`, .9, .04)) return;
+      if (sample('ref_magic', .76, .035)) return;   // also cover casts without a recorded named spell
+    }   // the spell's own recorded voice
     if (!SPELLS.includes(kind) && sample('shot', 0.8, 0.07)) return;   // recorded launch takes for bow, crossbow and revolver
     kind = SPELL_SOUND[kind] ?? kind;
     switch (kind) {
-      case 'fireball': burst({ dur: 0.45, freq: 260, q: 0.6, vol: 0.4, sweep: 2.2, attack: 0.05 }); tone({ f0: 90, f1: 60, dur: 0.4, vol: 0.18 }); break;
-      case 'iceball': burst({ dur: 0.3, freq: 4200, q: 3, vol: 0.22, sweep: 0.5 }); tone({ f0: 1400, f1: 900, dur: 0.25, vol: 0.06, type: 'triangle' }); break;
-      case 'lightning': burst({ dur: 0.08, freq: 3500, q: 0.5, vol: 0.6 }); burst({ dur: 0.6, freq: 180, q: 0.5, vol: 0.45, sweep: 0.5, attack: 0.02 }); break;
+      // the reference fights' spells sit low and long (fire: 80% of the energy under 500 Hz, a roar that rolls on);
+      // lightning is the bright one, spread across the whole range; ice is mid-range with a glassy shimmer on top
+      case 'fireball': roar({ dur: .7, vol: .36, top: 1100 }); tone({ f0: 70, f1: 45, dur: .6, vol: .3, attack: .12, send: .4 }); crackle(8, .5, 2600, .08, .05); break;
+      case 'iceball': metal({ base: jit(1700), vol: .18, decay: .5, send: .7, ratios: [1, 1.5, 2.76, 4.2] }); burst({ dur: .4, freq: 5200, q: 2, vol: .3, sweep: .6, attack: .05, send: .5 }); tone({ f0: 220, f1: 120, dur: .3, vol: .2, attack: .06, send: .4 }); crackle(6, .3, 6000, .14); break;
+      case 'lightning': crackle(14, .14, 5000, .22); tone({ f0: 120, f1: 95, dur: .16, vol: .14, type: 'sawtooth', send: .3 }); burst({ dur: .5, freq: 2400, q: .5, vol: .3, sweep: .35, at: .02, send: .6 }); break;
       case 'arrow': tone({ f0: 330, f1: 260, dur: 0.18, vol: 0.2, type: 'triangle' }); burst({ dur: 0.12, freq: 1600, q: 1, vol: 0.12, sweep: 2 }); break;
       case 'crossbow': burst({ dur: 0.07, freq: 900, q: 1.5, vol: 0.5 }); tone({ f0: 200, f1: 90, dur: 0.12, vol: 0.3, type: 'square' }); break;
       case 'revolver': burst({ dur: 0.05, freq: 2500, q: 0.4, vol: 0.9 }); burst({ dur: 0.5, freq: 220, q: 0.5, vol: 0.6, sweep: 0.4 }); tone({ f0: 120, f1: 40, dur: 0.3, vol: 0.4 }); break;
@@ -189,15 +340,31 @@ export const sfx = {
   // a shot landing on flesh or armour
   shotHit(kind) {
     kind = SPELL_SOUND[kind] ?? kind;
-    if (kind === 'fireball') { burst({ dur: 0.4, freq: 300, q: 0.6, vol: 0.5, sweep: 0.4 }); tone({ f0: 100, f1: 40, dur: 0.3, vol: 0.3 }); }
-    else if (kind === 'iceball') { burst({ dur: 0.25, freq: 3000, q: 1.2, vol: 0.45, sweep: 0.6 }); tone({ f0: 160, f1: 70, dur: 0.18, vol: 0.25 }); }
-    else if (kind === 'lightning') { burst({ dur: 0.35, freq: 2000, q: 0.4, vol: 0.5, sweep: 0.3 }); }
+    if (kind === 'fireball') {   // an explosion: a hard crack, a chest-deep thump, then the fireball's roar rolling out
+      crack(.6, 0, 2400); tone({ f0: 95, f1: 28, dur: 1.1, vol: .7, send: .7 }); roar({ dur: 1.6, vol: .48, top: 1600 });
+      burst({ dur: .35, freq: 420, q: .7, vol: .4, sweep: .4, drive: .9, send: .6 }); crackle(16, 1.2, 2200, .09, .08);
+    } else if (kind === 'iceball') {   // ice bursting: a thud, a glassy shatter, splinters tinkling down after
+      crack(.5, 0, 6000); tone({ f0: 150, f1: 60, dur: .3, vol: .4, send: .5 }); burst({ dur: .3, freq: 3400, q: 1, vol: .35, sweep: .5, drive: .5, send: .6 });
+      for (let i = 0; i < 9; i++) metal({ base: 1800 + Math.random() * 2600, vol: .05, decay: .25 + Math.random() * .3, at: .03 + Math.random() ** 1.5 * .7, send: .6, ratios: [1, 2.3, 3.9], bright: .6 });
+    } else if (kind === 'lightning') {   // the strike: a split-second tearing crack, then the thunder rolling through the arena
+      crack(.7, 0, 5000); crackle(22, .1, 4500, .45); burst({ dur: .3, freq: 2400, q: .35, vol: .7, sweep: .35, drive: .8, send: .6 });
+      tone({ f0: 100, f1: 30, dur: 1.2, vol: .28, at: .06, attack: .05, send: .8 }); burst({ dur: 1.3, freq: 170, q: .5, vol: .22, sweep: .45, attack: .1, at: .08, send: .8 });
+    }
     else this.hit(10);
   },
   // a shot swatted back the way it came
   reflect() { this.clang(0.5); burst({ dur: 0.2, freq: 800, q: 0.8, vol: 0.25, sweep: 3, attack: 0.02 }); },
   // the final blow: a low gong
-  ko() { tone({ f0: 90, f1: 45, dur: 1.4, vol: 0.5, type: 'triangle' }); tone({ f0: 55, f1: 24, dur: 2.2, vol: 0.6 }); burst({ dur: 0.5, freq: 400, q: 0.6, vol: 0.35 }); burst({ dur: 1.6, freq: 160, q: 0.4, vol: 0.3, sweep: 0.3, attack: 0.05 }); music.stinger(); },
+  // the final blow: a body slam that fills the arena, a deep iron toll under it, and a long dark tail
+  ko() {
+    crack(.7, 0, 2800);
+    tone({ f0: 110, f1: 32, dur: 1.3, vol: .75, send: .6 });
+    burst({ dur: .5, freq: 340, q: .6, vol: .4, sweep: .4, drive: .5, send: .7 });
+    metal({ base: 96, vol: .14, decay: 2.6, send: .5, ratios: [1, 2.0, 2.76, 4.07], bright: .8 });
+    burst({ dur: 1.6, freq: 160, q: .4, vol: .2, sweep: .3, attack: .05, send: .5 });
+    clatter(8, .5, .03, .12);
+    music.stinger();
+  },
   // a body hitting the sand throws up grit: a dry hiss after the thud
   dust() { burst({ dur: 0.6, freq: 2200, q: 0.5, vol: 0.12, sweep: 0.4, attack: 0.03 }); },
 };
@@ -296,3 +463,15 @@ export const music = {
   // the killing blow: one huge drum, then the drums drop out for a breath
   stinger() { if (!mus) return; const t = ctx.currentTime + 0.02; drum(t, 1.2, true); drum(t + 0.09, 0.8, true); mus.heat = 0; ramp(mus.drums.gain, 0, 0.2); setTimeout(() => mus.mode === 'fight' && ramp(mus.drums.gain, 1, 2), 2600); },
 };
+
+// Render one effect to samples without a live context (used by tools/audio/render-sfx.mjs to measure the synth
+// against the reference blows). Returns the mono samples and the sample rate.
+export async function renderSfx(name, args = [], secs = 2, rate = 44100) {
+  const keep = { ctx, master, meter, noiseBuf, verb };
+  const off = new OfflineAudioContext(1, Math.ceil(secs * rate), rate);
+  ctx = off; build(off, off.destination); master.gain.value = gainOn; offline = true;
+  try { sfx[name](...args); } finally { offline = false; }
+  const buf = await off.startRendering();
+  ({ ctx, master, meter, noiseBuf, verb } = keep);
+  return { rate, data: Array.from(buf.getChannelData(0)) };
+}

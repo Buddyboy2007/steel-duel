@@ -131,5 +131,5 @@ export class ArmorDebris {
   clear() { for (const b of [...this.bits]) this.drop(b); }
 }
 
-function firstMaterial(o) { let m = null; o.traverse((x) => { if (!m && x.isMesh) m = x.material; }); return Array.isArray(m) ? m[0] : m; }
+function firstMaterial(o) { let m = null; o.traverse((x) => { if (!m && x.isMesh) m = x.userData.srcMat ?? x.material; }); return Array.isArray(m) ? m[0] : m; }
 function fadeable(m) { const c = (Array.isArray(m) ? m[0] : m).clone(); c.userData.o0 = c.opacity; c.clippingPlanes = null; c.clipShadows = false; c.transparent = true; c.depthWrite = false; return c; }

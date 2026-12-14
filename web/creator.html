@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steel Duel — Character Creator</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="menu.css">
+<script type="importmap">
+{ "imports": { "three": "../node_modules/three/build/three.module.js", "three/addons/": "../node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body class="creator-body">
+<section id="scr-custom" class="creator-page">
+  <header class="bar"><a class="ghost" href="menu.html">‹ Main menu</a><h2>Character Creator</h2><div class="bar-note">Saved characters use fixed engine styles and do not grow between rounds.</div></header>
+  <div class="creator-columns"><div class="panel">
+    <div id="custom-roster"></div>
+    <button class="ghost" id="custom-new">Create character</button>
+    <div id="custom-editor">
+      <div class="gear-grid">
+        <label>Name <input id="cc-name" maxlength="32" value="New Fighter"></label>
+        <label>Race <select id="cc-race"></select></label>
+        <label>Empire <select id="cc-empire"></select></label>
+        <label>Country <select id="cc-country"></select></label>
+        <label>Hair <select id="cc-hair"><option value="none">Shaved</option><option value="short">Short</option><option value="long">Long</option><option value="braid">Braid</option></select></label>
+        <label>Style <select id="cc-style"></select></label>
+        <label>Weapon <select id="cc-weapon"></select></label>
+        <label>Shield <select id="cc-shield"></select></label>
+        <label>Weapon material <select id="cc-material"></select></label>
+        <label>Shield material <select id="cc-shieldmat"></select></label>
+        <label>Spell <select id="cc-spell"></select></label>
+        <label>Head armor <select id="cc-head"></select></label>
+        <label>Torso armor <select id="cc-torso"></select></label>
+        <label>Leg armor <select id="cc-legs"></select></label>
+      </div>
+      <details class="country-picker"><summary>Browse country flags</summary><div id="country-grid"></div></details>
+      <div class="custom-editor-actions">
+        <button class="go" id="custom-save">Save character</button>
+        <button class="ghost" id="custom-cancel">Cancel</button>
+        <span id="character-save-status" role="status"></span>
+      </div>
+    </div>
+    <p id="custom-pair" role="status"></p>
+    <button class="go" id="custom-start">Start Custom Auto Battles</button>
+  </div>
+<aside class="creator-preview panel">
+    <h3>Fighter preview</h3>
+    <canvas id="character-model" aria-label="3D preview of your fighter"></canvas>
+    <label>Rotate fighter <input type="range" id="model-angle" min="-180" max="180" value="20"></label>
+    <button class="ghost" id="preview-action">Preview attack</button>
+    <button class="ghost" id="preview-spell">Preview spell</button>
+    <p id="preview-status" role="status"></p>
+  </aside></div>
+</section>
+<script type="module" src="creator.js"></script>
+</body>
+</html>

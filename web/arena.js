@@ -1,8 +1,13 @@
 // The arena: dusty sand, then either the coliseum's stone tiers and crowd or an open map's own edge; torches, banners. All textures are
 // painted procedurally on canvases, so there are no external assets and nothing licensed to track.
 import * as THREE from 'three';
+import { applyPBR, MAP_SURFACE } from './pbr.js';
+import { SOULS } from './look.js';
 import { mergeGeometries as mergeGeos } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAPS } from './maps.js';
+import { buildArenaWeather } from './arena-weather.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SPARK } from './dot.js';
 import { drawFlag } from '../src/sim/flags.js';
 import { INSPIRATIONS } from '../src/sim/catalog.js';
 
@@ -12,6 +17,15 @@ export function mulberry(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+
+// a colour to multiply a photographed scan by: the map's hue at full value, eased toward white so the scan's own
+// light and dark survive (k = how much of the map's colour to keep)
+function scanTint(c, k = 0.5, value = false) {
+  const col = new THREE.Color(c), m = Math.max(col.r, col.g, col.b, 1e-3);
+  const t = new THREE.Color(1, 1, 1).lerp(col.clone().multiplyScalar(1 / m), k);
+  return value ? t.multiplyScalar(Math.min(1.3, Math.max(0.3, m / 0.55))) : t;   // dark maps keep dark stone
+}
+let SURF_NOW = null;   // the scan set of the map being built (buildWastes reads it)
 
 function canvasTex(w, h, draw, { repeat, srgb = true } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -158,17 +172,45 @@ export function bannerTexture(inspirationId, w = 256, h = 512) {
   });
 }
 
-export function shieldTexture(inspirationId, kind) {
+export function shieldTexture(inspirationId, kind, facing = 'wood') {
   const ins = INSPIRATIONS[inspirationId] ?? INSPIRATIONS.rome;
-  const [a, b, c] = ins.palette;
+  const timber = facing === 'wood' || facing === 'briar';
+  const gem = ['emerald', 'sapphire', 'ruby', 'diamond'].includes(facing);
+  const forged = facing === 'netherite' || facing === 'stormsteel';
   return canvasTex(256, 256, (g, w, h) => {
-    const r = mulberry(inspirationId.length * 31 + 9);
-    g.fillStyle = a; g.fillRect(0, 0, w, h);
-    g.fillStyle = b;
-    if (kind === 'round') { for (let i = 0; i < 8; i += 2) { g.beginPath(); g.moveTo(w / 2, h / 2); g.arc(w / 2, h / 2, w * 0.72, (i * TAU) / 8, ((i + 1) * TAU) / 8); g.fill(); } }
-    else { g.fillRect(0, h * 0.44, w, h * 0.12); g.fillRect(w * 0.44, 0, w * 0.12, h); }
-    motif(g, ins.motif, w / 2, h / 2, w * 0.2, c);
-    for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '0,0,0' : '255,240,210'},${r() * 0.07})`; g.fillRect(r() * w, r() * h, 1 + r() * 4, 1 + r() * 2); }
+    const r = mulberry(190 + facing.length * 31);
+    // Paint the surface in neutral values; its physical material supplies the actual color.
+    g.fillStyle = '#e5e5e5'; g.fillRect(0, 0, w, h);
+    if (timber) {
+      for (let x = 0; x < w; x += 42) {
+        const v = 163 + Math.floor(r() * 65);
+        g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 42, h);
+        g.fillStyle = '#5a5a5a'; g.fillRect(x, 0, 2, h);
+        for (let i = 0; i < 17; i++) {
+          const u = x + 3 + r()*36, y = r()*h;
+          g.strokeStyle = 'rgba(35,35,35,.25)'; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(u, y); g.quadraticCurveTo(u+5, y+25, u, y+60+r()*50); g.stroke();
+        }
+      }
+    } else if (gem || forged) {
+      // Broad facets on gem plates; large, darker ridges on the fantasy forge alloys.
+      const step = forged ? 64 : 52;
+      for (let y = -step; y < h; y += step) for (let x = -step; x < w; x += step) {
+        const v = Math.round((forged ? 115 : 155) + r()*96);
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.beginPath(); g.moveTo(x,y); g.lineTo(x+step,y); g.lineTo(x+step*.64,y+step*.65); g.lineTo(x,y+step); g.closePath(); g.fill();
+      }
+    } else {
+      // Brushed metal: horizontal mill marks and little hammered highlights.
+      for (let i = 0; i < 700; i++) {
+        g.fillStyle = r() < .55 ? 'rgba(28,28,28,.15)' : 'rgba(255,255,255,.26)';
+        g.fillRect(r()*w, r()*h, 3+r()*38, 1+r()*2);
+      }
+    }
+    // Keep the heritage motif as a small stamp, not a coat of paint.
+    g.save(); g.globalAlpha = .32;
+    motif(g, ins.motif, w/2, h*(kind === 'round' ? .31 : .39), w*.11, '#333333');
+    g.restore();
   });
 }
 
@@ -194,6 +236,7 @@ function buildEdge(arena, M, radius, rnd, setting, { stoneA }) {
   const [sh, ss, sl] = M.stone.wall;
   const rockMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${sh},${ss}%,${sl}%)`), roughness: 1, flatShading: true });
   const rockMat2 = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${sh},${ss}%,${Math.max(8, sl - 9)}%)`), roughness: 1, flatShading: true });
+  if (SURF_NOW) for (const r of [rockMat, rockMat2]) applyPBR(r, 'castle_wall_slates', { repeat: [2, 2], map: false, normal: 1.6 });
   const wood = M.wood ?? [28, 30];
   const timber = new THREE.MeshStandardMaterial({ color: new THREE.Color(`hsl(${wood[0]},${wood[1]}%,24%)`), roughness: 0.95 });
   const put = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; arena.add(mesh); return mesh; };
@@ -291,7 +334,8 @@ function buildWastes(arena, scene, M, radius, rnd) {
     v.setY(i, -0.02 + k * k * (dune * 0.7 * (M.flat ?? 1) + 0.9 + d * 0.012));
   }
   g.computeVertexNormals();
-  const dunes = put(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sandTex, color: M.floor.tint ?? '#e8c8b0', roughness: 1 })), 0, 0, 0, false);
+  const dunes = put(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: sandTex, color: M.floor.tint ?? '#e8c8b0', roughness: M.wet ? Math.min(1, M.wet + 0.25) : 1 })), 0, 0, 0, false);
+  if (SURF_NOW?.floor) { applyPBR(dunes.material, SURF_NOW.floor, { repeat: [26, 26], normal: 1.2, rough: M.wet ? 0.8 : 1 }); dunes.material.color = scanTint(M.floor.tint ?? M.floor.base); }
   dunes.name = 'dunes';
   const groundAt = (x, z) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - radius - 1.2) / 14)); return -0.02 + k * k * ((Math.sin(x * 0.11 + Math.sin(z * 0.05) * 2) * 1.6 + Math.sin(z * 0.07 + x * 0.03) * 2.2 + Math.sin((x + z) * 0.21) * 0.35) * 0.7 * (M.flat ?? 1) + 0.9 + d * 0.012); };
 
@@ -385,7 +429,7 @@ function buildWastes(arena, scene, M, radius, rnd) {
       const big = rr > radius ? 0.35 + rnd() * 0.5 : 0.12 + rnd() * 0.12;
       ps.set(x, groundAt(x, z) - 0.02, z); q.setFromAxisAngle(up, rnd() * TAU); sc.set(big * 1.6, big, big * 1.6);
       m4.compose(ps, q, sc); tufts.setMatrixAt(i, m4);
-      col.setHSL(0.1 + rnd() * 0.04, 0.6 + rnd() * 0.25, 0.22 + rnd() * 0.14); tufts.setColorAt(i, col);
+      const gh = M.grassHSL ?? [0.1, 0.6, 0.22]; col.setHSL(gh[0] + rnd() * 0.04, gh[1] + rnd() * 0.25 * gh[1] / 0.6, gh[2] + rnd() * 0.14); tufts.setColorAt(i, col);
     }
     tufts.receiveShadow = true; arena.add(tufts);
   }
@@ -397,6 +441,14 @@ function buildWastes(arena, scene, M, radius, rnd) {
       t.position.set(x, groundAt(x, z) - 0.1, z); arena.add(t);
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.25, H, 6), bark); trunk.position.y = H / 2; trunk.rotation.z = (rnd() - 0.5) * 0.25; trunk.castShadow = true; t.add(trunk);
       const L = leaves[i % 3];
+      if (M.bare) {   // dead trees: a few crooked limbs and no leaf at all
+        for (let k = 0; k < 5; k++) {
+          const len = 0.8 + rnd() * 1.1, b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.08, len, 5), bark);
+          b.position.set(0, H * (0.55 + rnd() * 0.4), 0); b.rotation.set((rnd() - 0.5) * 1.6, rnd() * TAU, 0.6 + rnd() * 0.7);
+          b.translateY(len / 2); b.castShadow = true; t.add(b);
+        }
+        continue;
+      }
       for (let k = 0; k < 11; k++) { const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7 + rnd() * 0.7, 1), L); b.position.set((rnd() - 0.5) * 2.6, H - 0.6 + rnd() * 1.8, (rnd() - 0.5) * 2.6); b.scale.y = 0.75; b.castShadow = true; t.add(b); }
     }
   }
@@ -467,8 +519,47 @@ function buildWastes(arena, scene, M, radius, rnd) {
   };
 }
 
-export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
-  const M = MAPS[map] ?? MAPS.coliseum;
+// ?light=hdr: the map's own sky, sun and ground baked into a prefiltered environment, so armour reflects the
+// sky it stands under and the shade side of a fighter picks up its colour, instead of a grey studio room.
+export function skyEnvironment(renderer, scene, map) {
+  const M = MAPS[map] ?? MAPS.coliseum, env = new THREE.Scene();
+  const tex = canvasTex(8, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); [0, 0.45, 0.62, 0.7, 1].forEach((at, i) => gr.addColorStop(at, M.sky[i])); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide })));
+  // the ground bounce: the arena floor's colour, darkened
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(48, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(M.ground ?? M.floor.base).multiplyScalar(0.55) }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -2; env.add(ground);
+  // the sun as a hot disc, so polished plate shows a highlight from the same place the shadows fall from
+  const sd = new THREE.Vector3(...M.light.sun[2]).normalize();
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(M.light.sun[0]).multiplyScalar(6 * M.light.sun[1]) }));
+  sun.position.copy(sd.multiplyScalar(44)); env.add(sun);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(env, 0.02).texture; pm.dispose();
+  scene.environmentIntensity = M.hdr?.env ?? 0.95;
+}
+
+// A map built offline in Blender (maps.js setting 'glb'): walls, floor, banners and gates come in one GLB. The sand
+// floor stays until the model is in, so the fight never stands on nothing; then the model's own flagstones take over.
+// Everything receives shadows; nothing in it casts (the walls would throw the whole floor into shade under one sun).
+function loadArenaModel(arena, M, floor) {
+  new GLTFLoader().loadAsync(new URL('./' + M.glb, import.meta.url).href).then((g) => {
+    const root = g.scene; root.rotation.y = M.glbTurn ?? 0; root.name = 'arena-model';
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      o.receiveShadow = true; o.castShadow = false;
+      for (const m of [o.material].flat()) {
+        if (m.name === 'banner_cloth') { m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true; }   // cut-out, never sorted
+        if (m.map) m.map.anisotropy = 8;
+      }
+    });
+    arena.add(root); floor.visible = false;
+  }).catch((e) => console.warn('arena model failed; keeping the sand', e));
+}
+
+export function buildArena(scene, { radius = 7.0, map = 'coliseum', hdr = false, reducedWeather = false } = {}) {
+  const M0 = MAPS[map] ?? MAPS.coliseum;
+  // under ?light=hdr the sky does the fill, so the flat hemisphere fill drops back and a map can retune its sun
+  const M = hdr ? { ...M0, ...(M0.hdr?.fog ? { fog: M0.hdr.fog } : {}), ...(M0.hdr?.floor ? { floor: { ...M0.floor, ...M0.hdr.floor } } : {}),
+    light: { ...M0.light, hemi: [M0.light.hemi[0], M0.light.hemi[1], M0.light.hemi[2] * (M0.hdr?.hemi ?? 0.8)], sun: [M0.light.sun[0], M0.hdr?.sun ?? M0.light.sun[1], M0.light.sun[2]] } } : M0;
   const arena = new THREE.Group(); scene.add(arena);
   const rnd = mulberry(2024);
   let wastesTick = null;
@@ -482,13 +573,18 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
   sun.position.set(...M.light.sun[2]); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 30 });
+  // hdr: a 4k map over a tighter box, twice the texels on the fighters, so a blade or a finger throws a crisp shadow
+  if (hdr) { sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -7.6, right: 7.6, top: 7.6, bottom: -7.6 }); sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.02; }
   scene.add(sun);
 
   // sand floor
   const sandTex = sandTexture(M.floor);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(radius + 0.6, 96), new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1, metalness: 0, transparent: !!M.grim,
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(radius + 0.6, 96), new THREE.MeshStandardMaterial({ map: sandTex, roughness: M.wet ?? 1, metalness: M.wet ? 0.08 : 0, transparent: !!M.grim,
     alphaMap: M.grim ? canvasTex(256, 256, (g, w, h) => { const gr = g.createRadialGradient(128, 128, 90, 128, 128, 128); gr.addColorStop(0, '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }, { srgb: false }) : null }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.renderOrder = -2; arena.add(floor);
+  // souls look: the painted sand gives way to a photographed ground scan, pulled toward the map's own palette
+  const SURF = SOULS ? (MAP_SURFACE[map] ?? MAP_SURFACE.coliseum) : null; SURF_NOW = SURF;
+  if (SURF?.floor) { applyPBR(floor.material, SURF.floor, { repeat: [5, 5], normal: 1.3, rough: M.wet ? 0.7 : 1 }); floor.material.color = scanTint(M.floor.tint ?? M.floor.base); }
   // worn circle and spawn marks
   const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(`rgb(${M.floor.rake[0]})`), transparent: true, opacity: 0.55 });
   if (M.ring) for (const r of [2.9]) { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.04, r + 0.04, 96), ringMat); m.rotation.x = -Math.PI / 2; m.position.y = 0.004; arena.add(m); }
@@ -507,12 +603,15 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     const bowl = new THREE.Mesh(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 128),
       new THREE.MeshStandardMaterial({ map: stoneB, roughness: 0.95, side: THREE.DoubleSide }));
     bowl.receiveShadow = true; arena.add(bowl);
+    if (SURF && !M.wood) { applyPBR(bowl.material, SURF.stand, { repeat: [40, 6], normal: 1.2 }); bowl.material.color = scanTint(`hsl(${M.stone.stand[0]},${M.stone.stand[1]}%,${M.stone.stand[2]}%)`, 0.6, true); }
     const wall = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.64, radius + 0.64, 2.15, 128, 1, true),
       new THREE.MeshStandardMaterial({ map: stoneA, roughness: 0.95, side: THREE.BackSide }));
     wall.position.y = 1.02; wall.receiveShadow = true; arena.add(wall);
+    if (SURF && !M.wood) { applyPBR(wall.material, SURF.wall, { repeat: [22, 1], normal: 1.4 }); wall.material.color = scanTint(`hsl(${M.stone.wall[0]},${M.stone.wall[1]}%,${M.stone.wall[2]}%)`, 0.55, true); }
     const cap = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.8, 0.14, 8, 128), new THREE.MeshStandardMaterial({ color: M.stone.cap, roughness: 0.9 }));
     cap.rotation.x = Math.PI / 2; cap.position.y = 2.12; arena.add(cap);
   } else if (setting === 'dunes') wastesTick = buildWastes(arena, scene, M, radius, rnd);
+  else if (setting === 'glb') loadArenaModel(arena, M, floor);
   else buildEdge(arena, M, radius, rnd, setting, { stoneA, stoneB });
 
   // outer colonnade with a lintel and a dusk sky behind it
@@ -528,10 +627,11 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     lintel.rotation.x = Math.PI / 2; lintel.position.y = hh + colH - 0.2; arena.add(lintel);
   }
   // open ground beyond the stand, tinted like the map's far floor, so outdoor maps have a horizon to stand on
-  if ((M.colonnade === false || !bowlMap) && setting !== 'dunes') {
+  if ((M.colonnade === false || !bowlMap) && setting !== 'dunes' && setting !== 'glb') {
     const gIn = bowlMap ? rr - 0.2 : radius + 0.55, gY = bowlMap ? hh - 0.02 - (M.groundDrop ?? 0) : -0.01;
     const ground = new THREE.Mesh(new THREE.RingGeometry(gIn, 90, 96, 1), new THREE.MeshStandardMaterial({ color: M.ground ?? M.floor.base, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = gY; ground.receiveShadow = true; arena.add(ground);
+    if (SURF_NOW?.floor) { applyPBR(ground.material, SURF_NOW.floor, { repeat: [60, 60], normal: 1 }); ground.material.color = scanTint(M.ground ?? M.floor.base, 0.7, true); }
   }
   const sky = new THREE.Mesh(new THREE.SphereGeometry(80, 32, 16), new THREE.MeshBasicMaterial({
     side: THREE.BackSide, fog: false,
@@ -570,7 +670,16 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
 
   // crowd: dim, mostly still, a slow shimmer
   const crowdN = bowlMap ? 900 : (M.onlookers ?? 0);
-  const bodyGeo = new THREE.CapsuleGeometry(0.2, 0.42, 3, 6), headGeo = new THREE.SphereGeometry(0.13, 8, 6);
+  const crowdPart = (top, bottom, height, x, y) => {
+    const g = new THREE.CylinderGeometry(top, bottom, height, 6);
+    g.translate(x, y, 0); return g;
+  };
+  const bodyGeo = SOULS ? mergeGeos([
+    crowdPart(.20, .15, .48, 0, .15),
+    crowdPart(.075, .06, .40, -.24, .08), crowdPart(.075, .06, .40, .24, .08),
+    crowdPart(.085, .065, .35, -.09, -.25), crowdPart(.085, .065, .35, .09, -.25),
+  ]) : new THREE.CapsuleGeometry(0.2, 0.42, 3, 6);
+  const headGeo = new THREE.SphereGeometry(SOULS ? 0.11 : 0.13, 8, 6);
   const bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 1 }), crowdN);
   const heads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: '#8a6a52', roughness: 1 }), crowdN);
   const col = new THREE.Color(); const crowd = [];
@@ -582,7 +691,9 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     const y = bowlMap ? 2.1 + (tier + 1) * 0.55 : rim;
     const a = bowlMap ? rnd() * TAU : ((Math.floor(rnd() * 9) + 0.5) / 9) * TAU + (rnd() - 0.5) * 0.45;
     crowd.push({ x: Math.cos(a) * rad, y, z: Math.sin(a) * rad, ph: rnd() * TAU, s: 0.85 + rnd() * 0.3, a });
-    const C = M.crowd; col.setHSL(rnd() < 0.5 ? C.hue[0] + rnd() * C.hue[1] : rnd(), C.sat[0] + rnd() * C.sat[1], C.light[0] + rnd() * C.light[1]); bodies.setColorAt(i, col);
+    const C = M.crowd; col.setHSL(rnd() < 0.5 ? C.hue[0] + rnd() * C.hue[1] : rnd(), C.sat[0] + rnd() * C.sat[1], C.light[0] + rnd() * C.light[1]);
+    if (SOULS) col.lerp(new THREE.Color('#302b27'), 0.58);
+    bodies.setColorAt(i, col);
   }
   bodies.castShadow = false; if (crowdN) arena.add(bodies, heads);
   const dummy = new THREE.Object3D();
@@ -640,7 +751,8 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
     const m = new THREE.Mesh(bannerGeo, new THREE.MeshStandardMaterial({ map: bannerTexture(insId), roughness: 0.95, side: THREE.DoubleSide }));
     m.position.set(Math.cos(a) * (radius + 0.58), y + 2.1 * scale / 2, Math.sin(a) * (radius + 0.58)); m.lookAt(0, m.position.y, 0); m.scale.setScalar(scale); m.castShadow = false;
     m.userData = { base: bannerGeo.attributes.position.array.slice(), ph: rnd() * TAU, ins: insId }; arena.add(m); banners.push(m);
-    if (!bowlMap) {   // no wall to hang from: a standard on a pole, pushed out past the edge
+    if (setting === 'glb') m.visible = false;   // the model hangs its own banners
+    else if (!bowlMap) {   // no wall to hang from: a standard on a pole, pushed out past the edge
       const out = radius + 1.0, top = y + 2.1 * scale + 0.25;
       m.position.set(Math.cos(a) * out, m.position.y, Math.sin(a) * out);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, top, 8), woodMat);
@@ -669,12 +781,13 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
       vel.push([(rnd() - 0.5) * D.drift, D.vy[0] + rnd() * (D.vy[1] - D.vy[0]), (rnd() - 0.5) * D.drift]);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: D.color, size: D.size, transparent: true, opacity: D.opacity, depthWrite: false, sizeAttenuation: true }));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: D.color, size: D.size, map: SPARK, transparent: true, opacity: D.opacity, depthWrite: false, sizeAttenuation: true }));
     arena.add(pts);
     return { D, pts, vel };
   });
   const dust = motes[0]?.pts ?? null;
 
+  const weather = buildArenaWeather(arena, map, radius, { reduced: reducedWeather });
   let crowdAcc = 0;
   function update(time, dt) {
     for (const t of torches) {
@@ -692,15 +805,21 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum' } = {}) {
       for (let i = 0; i < n; i++) {
         const sway = D.fall ? Math.sin(time * 0.8 + i) * 0.04 : 0;
         A[i * 3] += (vel[i][0] + sway) * dt; A[i * 3 + 1] += vel[i][1] * dt; A[i * 3 + 2] += vel[i][2] * dt;
+        const reach=radius+2;
+        if(A[i*3]>reach) A[i*3]-=reach*2;
+        else if(A[i*3]<-reach) A[i*3]+=reach*2;
+        if(A[i*3+2]>reach) A[i*3+2]-=reach*2;
+        else if(A[i*3+2]<-reach) A[i*3+2]+=reach*2;
         if (A[i * 3 + 1] > D.top) A[i * 3 + 1] = 0.15;
         else if (A[i * 3 + 1] < 0.02) A[i * 3 + 1] = D.top;
       }
       p.needsUpdate = true;
     }
     wastesTick?.(time, dt);
+    weather.update(time);
     crowdAcc += dt; if (crowdAcc > 0.066) { crowdAcc = 0; placeCrowd(time); }
   }
 
   // crowd roar level 0..1 raises the bob (call from hits)
-  return { group: arena, update, setHeroBanners, sun, radius, map: M.name ? map : 'coliseum', mapName: M.name, dust };
+  return { group: arena, update, setHeroBanners, sun, radius, sky, map: M.name ? map : 'coliseum', mapName: M.name, dust };
 }

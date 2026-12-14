@@ -194,3 +194,38 @@ test('a broken shield frees the off hand: both hands on the grip, and a jab only
   const two = world(lo('greataxe', 'none'), lo('sword'), 0.9); two.red.shieldBroken = true;
   assert.equal(two.tryStart(two.red, { kind: 'punch' }), false, 'a two-hander keeps both hands on the haft');
 });
+
+test('a flexible lash lands a quick attack across all three distances', () => {
+  for (const weapon of ['whip', 'chainwhip']) {
+    for (const distance of [.7, 1.2, 1.9]) {
+      const w = world(lo(weapon, 'tower'), lo('unarmed'), distance);
+      assert.ok(w.tryStart(w.red, { kind: 'attack', style: 'diag_r', height: 'mid' }));
+      assert.ok(w.red.action.durs.windup < .3);
+      assert.equal(w.red.action.cramped, undefined);
+      stepN(w, 75);
+      const hits = w.events.filter(e => e.type === 'hit');
+      assert.equal(hits.length, 1);
+      assert.ok(hits[0].damage > 0);
+      assert.equal(hits[0].haft, distance === .7);
+    }
+  }
+});
+
+test('a flexible lash misses beyond reach and a fixed tower shield can intercept its curved path', () => {
+  const lash = (distance) => {
+    const w = world(lo('whip'), lo('unarmed'), distance);
+    w.tryStart(w.red, { kind: 'attack', style: 'diag_r', height: 'mid' });
+    stepN(w, 75);
+    return w;
+  };
+  assert.equal(lash(3.2).events.some(e => e.type === 'hit'), false, 'beyond reach remains a miss');
+
+  const w = world(lo('whip'), lo('sword', 'tower'), 1.2);
+  w.red.pos = [0, 0, -0.6];
+  w.blue.pos = [0, 0, 0.6];
+  w.blue.shieldRaise = 1;
+  const from = [-0.3, 1.2, 0.6], to = [-0.3, 1.2, 0.25];
+  const shield = { center: [-0.3, 1.2, 0.3], normal: [0, 0, -1], radius: 0.72 };
+  const intercepted = w.shieldContact(w.red, from, null, [from, to], shield);
+  assert.ok(intercepted, 'the curved lash segment crossing the shield face is detected');
+});

@@ -16,6 +16,7 @@
 import http from 'node:http';
 import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises';
 import { ROSTER_BY_ID, validatePicks, mergePicks } from '../src/sim/roster.js';
+import { growFromSeries } from '../src/sim/skills.js';
 import { join, extname, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,7 +39,11 @@ setInterval(() => { for (const r of streams) r.write(`: hb ${Date.now()}\n\n`); 
 
 // Each AI's own picks. A missing or broken file means "no submissions yet": everyone uses the defaults.
 const PICKS_FILE = join(ROOT, 'data', 'picks.json');
+const SKILLS_FILE = join(ROOT, 'data', 'skills.json');   // what each AI has grown, match after match (local, git-ignored)
+const CHARACTERS_FILE = join(ROOT, 'data', 'characters.json');
+async function readSkills() { try { const j = JSON.parse(await readFile(SKILLS_FILE, 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } }
 async function readPicks() { try { const j = JSON.parse(await readFile(PICKS_FILE, 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } }
+async function readCharacters() { try { const j = JSON.parse(await readFile(CHARACTERS_FILE, 'utf8')); return Array.isArray(j) ? j : []; } catch { return []; } }
 
 const send = (res, code, body, type = 'text/plain; charset=utf-8') => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
 
@@ -46,11 +51,32 @@ http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
     let path = decodeURIComponent(url.pathname);
+    if (path === '/api/characters' && req.method === 'GET') return send(res, 200, JSON.stringify(await readCharacters()), 'application/json');
+    if (path === '/api/characters' && req.method === 'POST') {
+      if (!isLocal(req)) return send(res, 403, 'character creation is local only');
+      let body = ''; for await (const c of req) { body += c; if (body.length > 1e5) return send(res, 413, 'too big'); }
+      let character; try { character = JSON.parse(body); } catch { return send(res, 400, 'body must be JSON'); }
+      if (!character || typeof character !== 'object' || typeof character.id !== 'string' || typeof character.name !== 'string' ||
+          character.name.length > 32 || !/^[a-z0-9-]{1,48}$/i.test(character.id)) return send(res, 400, 'invalid character');
+      const characters = await readCharacters(), index = characters.findIndex(c => c.id === character.id);
+      if (index < 0) characters.push(character); else characters[index] = character;
+      await mkdir(join(ROOT, 'data'), { recursive: true });
+      await writeFile(CHARACTERS_FILE, JSON.stringify(characters, null, 2) + '\n');
+      return send(res, 200, JSON.stringify({ saved: character.id }), 'application/json');
+    }
+    const cm = path.match(/^\/api\/characters\/([a-z0-9-]+)$/i);
+    if (cm && req.method === 'DELETE') {
+      if (!isLocal(req)) return send(res, 403, 'character editing is local only');
+      const characters = (await readCharacters()).filter(c => c.id !== cm[1]);
+      await writeFile(CHARACTERS_FILE, JSON.stringify(characters, null, 2) + '\n');
+      return send(res, 200, JSON.stringify({ deleted: cm[1] }), 'application/json');
+    }
     if (path === '/api/replays' && req.method === 'GET') {
       const files = (await readdir(join(ROOT, 'replays'))).filter((f) => f.endsWith('.json'));
       const rows = await Promise.all(files.map(async (f) => ({ file: f, mtime: (await stat(join(ROOT, 'replays', f))).mtimeMs })));
       return send(res, 200, JSON.stringify(rows.sort((a, b) => b.mtime - a.mtime).map((r) => r.file)), 'application/json');
     }
+    if (path === '/api/skills' && req.method === 'GET') return send(res, 200, JSON.stringify(await readSkills()), 'application/json');
     if (path === '/api/picks' && req.method === 'GET') {
       const stored = await readPicks();
       return send(res, 200, JSON.stringify({ picks: stored, merged: mergePicks(stored) }), 'application/json');
@@ -100,8 +126,17 @@ http.createServer(async (req, res) => {
       if (rep.format !== 'steel-duel-replay' && rep.format !== 'steel-duel-series') return send(res, 400, 'not a steel-duel replay');
       const tag = rep.format === 'steel-duel-series' ? `series_bo${rep.bestOf}_${rep.rounds?.map((r) => r.result?.hash).join('-') ?? 'x'}` : (rep.result?.hash ?? 'x');
       const name = `${String(rep.scenario).replace(/[^a-z0-9_]/gi, '')}_seed${rep.seed >>> 0}_${tag}.json`.slice(0, 180);
+      const fresh = !(await stat(join(ROOT, 'replays', name)).catch(() => null));
       await writeFile(join(ROOT, 'replays', name), JSON.stringify(rep));
-      return send(res, 200, JSON.stringify({ saved: `replays/${name}` }), 'application/json');
+      // a finished series the first time it is saved: each AI grows one skill (src/sim/skills.js)
+      let grown = [];
+      if (fresh && !rep.scenarioDef?.customCharacters && isLocal(req) && rep.format === 'steel-duel-series' && rep.champion !== undefined && rep.rounds?.length) {
+        const g = growFromSeries(await readSkills(), rep, name);
+        grown = g.grown;
+        await mkdir(join(ROOT, 'data'), { recursive: true });
+        await writeFile(SKILLS_FILE, JSON.stringify(g.table, null, 2) + '\n');
+      }
+      return send(res, 200, JSON.stringify({ saved: `replays/${name}`, grown }), 'application/json');
     }
     // bare root → the main menu; root with match options (old links, ?auto=1) → straight into the game
     if (path === '/' || path === '/web' || path === '/web/') {

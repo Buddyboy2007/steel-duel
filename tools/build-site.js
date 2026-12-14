@@ -23,7 +23,7 @@ const files = fs.readdirSync(path.join(root, 'replays')).filter((f) => f.endsWit
 const series = [];
 for (const { f, t } of files) {
   let d; try { d = JSON.parse(fs.readFileSync(path.join(root, 'replays', f), 'utf8')); } catch { continue; }
-  if (d.format !== 'steel-duel-series' || !d.champion) continue;
+  if (d.format !== 'steel-duel-series' || !d.champion || d.scenarioDef?.customCharacters) continue;
   const names = d.names ?? {};
   if (!AI.has(names.red) || !AI.has(names.blue) || names.red === names.blue) continue;
   series.push({ when: new Date(t), names, champion: d.champion, wins: d.wins ?? {}, loadouts: d.rounds?.[0]?.loadouts ?? {}, title: d.title ?? '' });
@@ -190,7 +190,7 @@ footer{text-align:center;color:var(--dim);font-size:13px;padding:30px 20px 50px}
 code{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:5px;font-size:.9em}
 </style></head><body>
 <div class="flow">${flowColours.map(() => '<i></i>').join('')}</div>
-<nav><b>Steel Duel</b><a href="#about">About</a><a href="#fighters">Fighters</a><a href="#rankings">Rankings</a><a href="#rules">How it works</a><a href="#arsenal">Arsenal</a><a href="#empires">Empires</a><a href="#run">Run it</a></nav>
+<nav><b>Steel Duel</b><a href="../web/menu.html"><strong>Play Steel Duel</strong></a><a href="#about">About</a><a href="#fighters">Fighters</a><a href="#rankings">Rankings</a><a href="#rules">How it works</a><a href="#arsenal">Arsenal</a><a href="#empires">Empires</a><a href="#run">Run it</a></nav>
 <div class="hero"><h1>STEEL DUEL</h1>
 <p>An original 3D coliseum where ten AI corners fight with real weapons, shields and armour. Only contact hits count, every swing costs stamina, and a shield can break.</p>
 <div class="cta"><a class="main" href="#fighters">Meet the fighters</a><a href="#rankings">ELO and tiers</a><a href="#rules">Read the rules</a></div></div>

@@ -16,20 +16,8 @@ const segments=[
  ['hipL','kneeL'],['kneeL','ankleL'],['hipR','kneeR'],['kneeR','ankleR'],
 ];
 const bump = (t,c,w,a)=>a*Math.exp(-(((t-c)/w)**2));
-// An integrated nose, jaw, lips and cheeks; the head stays eyeless.
-export const headG = (() => {
-  const g = new T.SphereGeometry(1, 40, 32), p = g.getAttribute('position');
-  for (let i = 0; i < p.count; ++i) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const front = Math.max(0, z) ** 1.8, jaw = bump(y, -.53, .22, .11);
-    const nose = bump(x, 0, .22, 1) * (bump(y, -.075, .2, .25) + bump(y, .15, .27, .075));
-    const lips = bump(x, 0, .36, 1) * (bump(y, -.37, .062, .085) - bump(y, -.43, .035, .055));
-    const cheek = bump(Math.abs(x), .47, .24, .055) * bump(y, -.09, .24, 1);
-    p.setXYZ(i, x * (.96 + jaw), y, z + front * (nose + lips + cheek + bump(y, -.61, .17, .10)));
-  }
-  g.computeVertexNormals();
-  return g;
-})();
+// Smooth featureless head, using the same pivots and dimensions as the prior head.
+export const headG = new T.SphereGeometry(1, 40, 32);
 // Closed leather boot with a heel, broader instep, round toe, and flattened sole.
 export const bootG=(()=>{
  const sections=[[-.5,.02,.02,.13],[-.46,.35,.35,.04],[-.30,.43,.55,-.04],[-.10,.47,.55,-.05],[.16,.51,.43,.03],[.37,.46,.29,.14],[.47,.33,.23,.20],[.5,.02,.02,.23]], n=20;

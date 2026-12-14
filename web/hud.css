@@ -174,16 +174,55 @@
 .hud-root.waiting .side, .hud-root.waiting .topbar, .hud-root.waiting .botbar { opacity: .35; }
 .hud-root.no-panels .side { display: none; }
 
-/* flask: one potion per round */
+/* flasks: a belt of three per round (headline flask + a pip each) */
 .flask.hidden { display: none; }
 .flask .fl-name { font-size: .84rem; font-weight: 700; color: color-mix(in srgb, var(--pc, #b8483a) 70%, #e8dcc8); margin: .1rem 0 .25rem; }
 .fl-meter { display: block; height: .42rem; border: 1px solid var(--line); background: #0b0806; }
 .fl-meter > i { display: block; height: 100%; width: 100%; background: linear-gradient(180deg, color-mix(in srgb, var(--pc, #b8483a) 85%, #fff), var(--pc, #b8483a)); transition: width .25s linear; }
 .flask.live .fl-meter { box-shadow: 0 0 .5rem color-mix(in srgb, var(--pc, #b8483a) 45%, transparent); }
 .flask.spent .fl-name { color: var(--faint); text-decoration: line-through; }
+.fl-belt { display: flex; gap: .3rem; margin-top: .3rem; }
+.fl-pip { width: .62rem; height: .9rem; border-radius: .18rem .18rem .3rem .3rem; border: 1px solid color-mix(in srgb, var(--pc, #b8483a) 60%, #000); background: linear-gradient(180deg, color-mix(in srgb, var(--pc, #b8483a) 70%, #fff), var(--pc, #b8483a)); }
+.fl-pip.live { box-shadow: 0 0 .4rem var(--pc, #b8483a); }
+.fl-pip.spent { background: #1a1410; opacity: .5; }
+.fl-pip[hidden] { display: none; }
 
 /* historic empire under the AI's name */
 .sp-empire, .who-empire { display: flex; align-items: center; gap: .45rem; font: 600 .74rem/1.1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #d8c79c; margin: .1rem 0 .25rem; }
 .emblem { width: 1.35rem; height: 1.35rem; border: 1px solid rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(239,227,200,.18); flex: none; }
 .who-empire { justify-content: center; font-size: .9rem; }
 .who-empire .emblem { width: 1.9rem; height: 1.9rem; }
+
+/* skill bars (src/sim/skills.js): style base in brass, what the AI has grown since in bright gold */
+.skills { display: grid; gap: .22rem; width: min(22rem, 100%); margin: .55rem auto 0; }
+.gcard .skills { margin: .7rem 0 0; width: 100%; }
+.skill { display: grid; grid-template-columns: 5.6rem 1fr 4.6rem; align-items: center; gap: .45rem; font: .74rem/1.2 var(--mono); color: var(--dim); }
+.skill .sk-bar { position: relative; height: .5rem; background: #0b0806; border: 1px solid var(--line); }
+.skill .sk-bar i { position: absolute; top: 0; bottom: 0; }
+.skill .sk-base { left: 0; background: rgba(199,163,90,.55); }
+.skill .sk-grown { background: #ffd36a; box-shadow: 0 0 6px rgba(255,211,106,.7); }
+.skill .sk-num { text-align: right; color: var(--brass, #c7a35a); }
+.skill.last .sk-name, .skill.last .sk-num { color: #ffd36a; }
+
+/* Keep the training notes at the bottom so the arena stays visible. */
+.card.roundend { left:var(--side);right:var(--side);top:auto;bottom:3rem;background:none;pointer-events:none; }
+.review-label { color:#e9c97d;font:700 .68rem var(--mono);letter-spacing:.07em;text-transform:uppercase;margin:.55rem 0 .27rem; }
+.review-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;text-align:left;margin:0 auto;max-width:52rem; }
+.review-side { background:rgba(16,13,10,.86);border:1px solid rgba(224,195,127,.38);padding:.32rem .55rem;color:#f1e6d2; }
+.review-side strong { font-size:.83rem; }
+.review-evidence { font-size:.65rem;line-height:1.35; }
+.review-action { font-size:.68rem;font-weight:700;color:#f0ce85;line-height:1.35; }
+/* Screen-size floors keep the review legible in scaled OBS captures. */
+.card.winner { bottom:1.25rem; }
+.card:has(.review-grid) { z-index:2; }
+.review-label { font-size:clamp(10px,1vw,17px); }
+.review-grid { width:min(62vw,1100px); max-width:none; }
+.review-side { padding:.48rem .72rem; }
+.review-side strong { font-size:clamp(13px,1.34vw,22px); }
+.review-evidence { font-size:clamp(11px,1.06vw,18px); }
+.review-action { font-size:clamp(12px,1.16vw,19px); }
+body:has(.card.winner) #hints, body:has(.card.roundend) #hints { visibility:hidden; }
+
+/* Actual gear-choice metadata under Armory stats. */
+.pick-reason { margin-top:.25rem; color:#e4c68b; line-height:1.28; }
+.pick-reason b { font-weight:700; }

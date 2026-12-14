@@ -18,7 +18,7 @@ test('idle motion is bounded, feet stay planted, and the input pose stays immuta
     sway = Math.max(sway, dist(a.joints.pelvis, b.joints.pelvis));
     for (const k of ['ankleL', 'ankleR']) assert.ok(dist(a.joints[k], pose.joints[k]) < 1e-10);
   }
-  assert.ok(sway > 0.008 && sway < 0.025, `idle shift: ${sway}`);
+  assert.ok(sway < 0.005, `idle shift: ${sway}`);   // no side-to-side weight shift any more (user: it read as wiggling)
   assert.deepEqual(pose, copy);
 });
 

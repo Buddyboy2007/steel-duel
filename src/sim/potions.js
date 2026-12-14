@@ -1,4 +1,4 @@
-// Potions: each fighter carries ONE flask a round, chosen fresh every round, and drinks it when it
+// Potions: each fighter carries a belt of FLASKS flasks a round, chosen fresh every round, and drinks each when it
 // decides to (a short 'drink' action that leaves it open). Same five for both corners.
 //
 // These are engine effects layered on top of the rules, never inside them: the rules still decide
@@ -49,3 +49,7 @@ export function potionCard(id) {
   const p = POTIONS[id];
   return p ? { id: p.id, name: p.name, effect: p.effect, color: p.color, blurb: p.blurb } : null;
 }
+
+// Each corner carries a belt of FLASKS a round (user spec: three, the same kind or different ones, whichever
+// the pilot wants). Effects of two live flasks stack.
+export const FLASKS = 3;

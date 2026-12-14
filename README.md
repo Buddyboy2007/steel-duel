@@ -47,6 +47,8 @@ In a match: Space pauses · N skips a card · D shows colliders · L opens the l
 | `music=1` | Turns on the score (off by default) |
 | `shieldBreak=0` | Keeps shields whole (on by default: shield blocks cost the shield, not stamina, and it can splinter) |
 | `kenshi=0` | Draws the game's own poses instead of the local Kenshi-inspired motion pack |
+| `motion=original` | Use the earlier Auto Battles motion instead of the newer motion pipeline |
+| `armor=classic` | Use the earlier armor models instead of fitted Auto Battles armor |
 | `motionDebug=1` | Shows which motion clip each fighter is playing |
 
 ## AI identities (src/sim/roster.js, data/picks.json)
@@ -127,9 +129,9 @@ The score is off by default (`music=1` turns it on). It is original and generate
 
 ## Website (docs/, tools/build-site.js)
 
-The public site is at https://buddyboy2007.github.io/steel-duel/ (GitHub Pages, served from `docs/`). It shows only the ten AI fighters: profiles, ELO rankings, tiers, recent results, the rules and the full arsenal. Practice bots are left out.
+The public site is at https://buddyboy2007.github.io/steel-duel/ (GitHub Pages). It includes the playable game and the AI standings, rules, and arsenal. The hosted game saves characters and the latest series in the current browser. The desktop server provides the OBS live feed and local replay archive.
 
-- Rebuild it from the local replays with `node tools/build-site.js`, then commit and push `docs/`.
+- Rebuild standings from local replays with `node tools/build-site.js`. The Pages workflow publishes the committed standings and playable game together.
 - Locally, the menu's **Rankings site** button (or http://localhost:8780/docs/index.html) opens the same page.
 
 ## Weapons, spacing and overlap
@@ -151,7 +153,7 @@ The pace and timing of the motion were tuned against recordings of AI-vs-AI figh
 
 ## Finishers and highlights
 
-- **Finishers (`web/gore.js`):** an armed killing blow severs at the zone it lands on (head, waist, an arm or a leg). Unarmed kills leave the body whole.
+- **Finishers (`web/gore.js`):** an armed killing blow severs at the zone it lands on (head, waist, an arm or a leg). Unarmed kills leave the body whole. On by default; `?gore=0` turns it off.
 - **Highlight reel:** after a round, three highlights replay (a shield shattering, armour giving way, a big hit), then the finishing blow. The final hit plays without motion blur.
 - **Knockdowns are rare:** a heavy hit knocks a fighter down only 1 time in 40 (`KNOCKDOWN_ODDS` in `src/sim/world.js`); otherwise it is a stagger.
 - **Built-in AIs never pick leather.** When Grok picks its own gear it is the boss tank: a full netherite set and a netherite maul, whatever the gear budget. Scenarios that force a loadout, such as the default hatchet-and-shield vs polearm test, still override this.

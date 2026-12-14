@@ -2,6 +2,8 @@
 // steps the world, and records everything a replay needs (control stream, agent
 // decisions, engine events, final hash). A replay re-runs the sim from the recorded
 // controls, so it reproduces the fight even for agents that are not deterministic.
+import { SHIELD_WEAR_REFORGED } from './catalog.js';
+import { kitCard } from './kit-guards.js';
 import { World, DT, quantizeControl } from './world.js';
 import { buildObservation } from './observe.js';
 import { childSeed } from './rng.js';
@@ -9,8 +11,9 @@ import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS, GEAR_BUDGET, validateLoadou
 import { createReactiveAgent } from '../agents/reactive.js';
 import { buildFor } from './builds.js';
 import { identityOf } from './roster.js';
-import { POTIONS, POTION_IDS, potionCard } from './potions.js';
+import { POTIONS, POTION_IDS, FLASKS, potionCard } from './potions.js';
 import { RANGED, SPELL, SPELL_IDS } from './catalog.js';
+import { growthFor } from './skills.js';
 
 export const REPLAY_FORMAT = 'steel-duel-replay';
 export const REPLAY_VERSION = 11;  // 11: spell impact tier 2; earlier recordings keep their original settings
@@ -27,6 +30,12 @@ export const SCENARIOS = {
     maxTime: 600,
     red: { name: 'Claude', ai: 'claude', kind: 'bot', personality: 'duelist', constraints: { force: { weapon: 'hatchet', shield: 'round', armor: { head: 'iron' } } } },
     blue: { name: 'Grok', ai: 'grok', kind: 'bot', personality: 'bruiser', constraints: { force: { weapon: 'halberd', shield: 'none' } } },
+  },
+  lash_knights: {
+    title: 'Knight of Blood vs Knight Dallios',
+    maxTime: 600,
+    red: { name: 'Knight of Blood', kind: 'bot', personality: 'duelist', constraints: { force: { weapon: 'whip', shield: 'tower' } } },
+    blue: { name: 'Knight Dallios', kind: 'bot', personality: 'fencer', constraints: { force: { weapon: 'chainwhip', shield: 'tower' } } },
   },
   sword_vs_mace: {
     title: 'Sword vs Mace',
@@ -54,8 +63,8 @@ export function cornerIdentity(c) {
 export function makeAgents(seed, scenario) {
   const sc = SCENARIOS[scenario];
   return {
-    red: createReactiveAgent({ seed: childSeed(seed, 'red-agent'), name: sc.red.name, personality: sc.red.personality, identity: cornerIdentity(sc.red), build: buildFor(sc.red.ai) }),
-    blue: createReactiveAgent({ seed: childSeed(seed, 'blue-agent'), name: sc.blue.name, personality: sc.blue.personality, identity: cornerIdentity(sc.blue), build: buildFor(sc.blue.ai) }),
+    red: createReactiveAgent({ seed: childSeed(seed, 'red-agent'), name: sc.red.name, personality: sc.red.personality, identity: cornerIdentity(sc.red), build: sc.customCharacters ? null : buildFor(sc.red.ai), growth: sc.customCharacters ? null : growthFor(sc.red.ai) }),
+    blue: createReactiveAgent({ seed: childSeed(seed, 'blue-agent'), name: sc.blue.name, personality: sc.blue.personality, identity: cornerIdentity(sc.blue), build: sc.customCharacters ? null : buildFor(sc.blue.ai), growth: sc.customCharacters ? null : growthFor(sc.blue.ai) }),
   };
 }
 
@@ -77,12 +86,12 @@ export class Match {
     this.maxTime = maxTime ?? sc.maxTime;       // practice rounds are shorter than scored ones
     this.maxTicks = Math.round(this.maxTime / DT);
     this.replaySource = replay ?? null;
-    this.options = { shieldBreak: true, impactBalance: replay ? false : 2, ...(replay ? replay.options : options) };
+    this.options = { shieldBreak: true, impactBalance: replay ? false : 2, shieldWearVersion: replay ? 1 : SHIELD_WEAR_REFORGED, flexibleLashes: !replay, kitStances: !replay, ...(replay ? replay.options : options) };
     this.agents = replay ? null : (agents ?? makeAgents(this.seed, scenario));
     this.names = replay ? replay.names : { red: this.agents.red.name, blue: this.agents.blue.name };
     // Who is really playing: a built-in bot or an external model. Fallbacks are labelled, never passed off as a model.
     // A stand-in is never shown under the model's name: agent.fallbackFor = 'Model Name' makes it kind 'fallback'.
-    const kindOf = (a) => (a.fallbackFor ? 'fallback' : a.kind ?? 'bot');
+    const kindOf = (a) => (a.fallbackFor ? 'fallback' : (this.sc.customCharacters ? 'custom' : a.kind ?? 'bot'));
     this.kinds = replay ? replay.kinds : { red: kindOf(this.agents.red), blue: kindOf(this.agents.blue) };
     this.fallbackFor = replay ? replay.fallbackFor ?? {} : { red: this.agents.red.fallbackFor ?? null, blue: this.agents.blue.fallbackFor ?? null };
     // Which AI each corner is named for, and that AI's colour/flag/stance picks (null for an unnamed agent).
@@ -103,18 +112,30 @@ export class Match {
       loadouts = {};
       for (const side of ['red', 'blue']) {
         const other = side === 'red' ? 'blue' : 'red';
-        const force = sc[side].constraints?.force ?? {};
+        const requested = sc[side].constraints?.force ?? {};
+        // Older presets can specify different pieces; use the chest material first and retain bare slots.
+        const presetArmor = requested.armor;
+        const set = presetArmor?.torso ?? Object.values(presetArmor ?? {}).find(Boolean);
+        const force = !set ? requested : { ...requested, armor: Object.fromEntries(
+          Object.entries(presetArmor).map(([slot, mat]) => [slot, mat ? set : null])) };
         const ctx = { side, constraints: { force }, opponent: { force: sc[other].constraints?.force ?? {} }, rules: desc, catalog, budget: GEAR_BUDGET, decisionTicks: DECISION_TICKS,
-          prefs: { stance: this.identity[side]?.stance ?? null } };   // the corner's own stance pick, if it made one
+          automaticStances: this.options.kitStances, prefs: { stance: this.options.kitStances ? null : (this.identity[side]?.stance ?? null) } };   // the corner's own stance pick, if it made one
         const raw = this.agents[side].chooseLoadout(ctx);
         const { _why, skin: _skin, ...lo0 } = raw;
         // forced test presets override the agent's pick; armor merges per slot
-        const lo = { ...lo0, ...Object.fromEntries(Object.entries(force).filter(([k]) => k !== 'armor')), armor: { ...(lo0.armor ?? {}), ...(force.armor ?? {}) } };
+        const lo = { ...lo0, ...Object.fromEntries(Object.entries(force).filter(([k, value]) => k !== 'armor' && value !== undefined)), armor: { ...(lo0.armor ?? {}), ...(force.armor ?? {}) } };
+        // Also enforce the set on kits submitted by a non-engine agent; saved replays bypass this branch.
+        const chosenSet = set ?? lo.armor.torso ?? Object.values(lo.armor).find(Boolean);
+        if (chosenSet) for (const slot of Object.keys(lo.armor)) if (lo.armor[slot]) lo.armor[slot] = chosenSet;
         picks[side] = { ...(_why ?? {}), forced: Object.keys(force), skin: raw.skin ?? null };   // skin: display only, see vanity.js
         // The two corners never share an empire or a race: blue steps off red's pick if they collide.
-        if (side === 'blue' && loadouts.red) {
+        if (!sc.customCharacters && side === 'blue' && loadouts.red) {
           if (lo.ancestry === loadouts.red.ancestry) lo.ancestry = Object.keys(ANCESTRIES).find((k) => k !== loadouts.red.ancestry);
           if (lo.inspiration === loadouts.red.inspiration) lo.inspiration = Object.keys(INSPIRATIONS).find((k) => k !== loadouts.red.inspiration);
+        }
+        if (this.options.kitStances) {
+          const kit = kitCard(lo);
+          if (kit) { lo.stance = kit.template; picks[side].stance = `automatic: ${kit.name}`; }
         }
         const check = validateLoadout(lo, rules);
         if (!check.ok) throw new Error(`${side} loadout rejected: ${check.errors.join('; ')}`);
@@ -125,14 +146,14 @@ export class Match {
     }
     this.loadouts = loadouts; this.picks = replay ? replay.picks : picks;
     this.round = replay ? replay.round ?? 1 : round;
-    // One flask per corner per round, picked by whoever pilots that corner, before the bell; same five for both.
-    // potions[side] = { id, why, by } — by: 'engine' when the Steel Duel fight engine's pilot chose it,
+    // A belt of FLASKS flasks per corner per round (kinds may repeat), picked by whoever pilots that corner, before
+    // the bell; same five for both. potions[side] = { id (the first), ids, why, by } — by: 'engine' when the Steel Duel fight engine's pilot chose it,
     // 'forced' when a test preset fixed it. Never presented as a model's own choice.
     this.potions = replay ? replay.potions ?? { red: null, blue: null } : fixedPotions ?? this.choosePotions();
     // and a spellbook: SPELL.book spells for this round, picked the same way (any spell, any round)
     this.spells = replay ? replay.spells ?? { red: null, blue: null } : this.chooseSpells();
     this.world = new World({ seed: this.seed, rules, red: loadouts.red, blue: loadouts.blue, options: this.options,
-      potions: { red: this.potions.red?.id ?? null, blue: this.potions.blue?.id ?? null },
+      potions: { red: this.potions.red?.ids ?? this.potions.red?.id ?? null, blue: this.potions.blue?.ids ?? this.potions.blue?.id ?? null },
       spells: { red: this.spells.red?.ids ?? null, blue: this.spells.blue?.ids ?? null } });
     this.controls = { red: [], blue: [] };      // [tick, control] whenever it changes
     this.lastControlJson = { red: '', blue: '' };
@@ -152,12 +173,17 @@ export class Match {
     for (const side of ['red', 'blue']) {
       const other = side === 'red' ? 'blue' : 'red';
       const force = this.sc[side].constraints?.force?.potion;
-      if (force !== undefined) { out[side] = POTIONS[force] ? { id: force, why: 'test preset', by: 'forced' } : null; continue; }
+      if (force !== undefined) {
+        const ids = [].concat(force ?? []).filter((id) => POTIONS[id]).slice(0, FLASKS);
+        out[side] = ids.length ? { id: ids[0], ids, why: 'test preset', by: 'forced' } : null; continue;
+      }
       const a = this.agents[side];
-      const ctx = { side, round: this.round, potions: POTION_IDS.map(potionCard), loadout: this.loadouts[side], opponentLoadout: this.loadouts[other], maxTime: this.maxTime };
+      const ctx = { side, round: this.round, potions: POTION_IDS.map(potionCard), flasks: FLASKS, loadout: this.loadouts[side], opponentLoadout: this.loadouts[other], maxTime: this.maxTime };
       const raw = typeof a.choosePotion === 'function' ? a.choosePotion(ctx) : null;
-      const id = typeof raw === 'string' ? raw : raw?.id;
-      out[side] = POTIONS[id] ? { id, why: typeof raw === 'object' ? String(raw.why ?? '') : '', by: a.kind === 'bot' ? 'engine' : 'agent' } : null;
+      // a pilot may name the whole belt, or one kind (then every flask on the belt is that kind)
+      let ids = (Array.isArray(raw) ? raw : raw?.ids ?? [typeof raw === 'string' ? raw : raw?.id]).filter((id) => POTIONS[id]).slice(0, FLASKS);
+      while (ids.length && ids.length < FLASKS) ids.push(ids[ids.length - 1]);
+      out[side] = ids.length ? { id: ids[0], ids, why: raw && typeof raw === 'object' && !Array.isArray(raw) ? String(raw.why ?? '') : '', by: a.kind === 'bot' ? 'engine' : 'agent' } : null;
     }
     return out;
   }
@@ -167,7 +193,8 @@ export class Match {
     const cards = SPELL_IDS.map((id) => ({ id, name: RANGED[id].name, area: RANGED[id].area?.kind ?? null, self: !!RANGED[id].self, blurb: RANGED[id].blurb }));
     for (const side of ['red', 'blue']) {
       const other = side === 'red' ? 'blue' : 'red';
-      const force = this.sc[side].constraints?.force?.spells;
+      const corner = this.sc.customCharacters ? Object.values(this.sc).find(c => c?.identity?.characterId === this.identity[side]?.characterId) : this.sc[side];
+      const force = corner?.constraints?.force?.spells;
       if (Array.isArray(force)) { out[side] = { ids: force.filter((s) => SPELL_IDS.includes(s)).slice(0, SPELL.book), why: 'test preset', by: 'forced' }; continue; }
       const a = this.agents[side];
       const ctx = { side, round: this.round, spells: cards, book: SPELL.book, loadout: this.loadouts[side], opponentLoadout: this.loadouts[other], maxTime: this.maxTime };

@@ -112,18 +112,28 @@ export class Gore {
     const sideOf = (j) => (cut.piece.includes(j) ? 'piece' : 'body');
     const skip = new Set();
     if (view.bodyRig) view.bodyRig.group.traverse((o) => skip.add(o));
-    for (const grp of [view.weaponGrp, view.shieldGrp, view.trail]) if (grp) grp.traverse((o) => skip.add(o));
+    for (const grp of [view.weaponGrp, view.shieldGrp, view.trail, view.lashGrp]) if (grp) grp.traverse((o) => skip.add(o));
     view.g.updateMatrixWorld(true);
     const box = new THREE.Box3(), mid = new THREE.Vector3();
     const hide = (o) => { s.saved.push({ o, layers: o.layers.mask }); o.layers.set(HIDDEN); };
     view.g.traverse((o) => {
       if (o === view.g || o.isGroup) return;
       if (skip.has(o)) { if (keep === 'piece' && !o.isBone) hide(o); return; }
+      // the one-piece skinned body spans both sides of any cut: each view clips it at the cut plane
+      if (view.human?.skinned.has(o)) {
+        s.saved.push({ o, material: o.material });
+        const clip = (m) => { const x = m.clone(); x.clippingPlanes = [plane]; x.clipShadows = true; return x; };
+        o.material = Array.isArray(o.material) ? o.material.map(clip) : clip(o.material);   // armour shells carry one material, the body an array
+        return;
+      }
       if (!o.isMesh || o.isSprite) { if (keep === 'piece') hide(o); return; }
-      box.setFromObject(o); if (box.isEmpty()) return;
-      box.getCenter(mid);
+      box.setFromObject(o); box.getCenter(mid);
+      // a mesh with no usable bounds (empty, or NaN from a degenerate geometry): fall back to its own origin; if even
+      // that is bad, it belongs to no side, so the piece view drops it rather than the whole sort throwing every frame
+      if (box.isEmpty() || !Number.isFinite(mid.x + mid.y + mid.z)) o.getWorldPosition(mid);
       let best = null, bd = Infinity;
       for (const [a, b] of BONES) { const d = segDist(mid, J[a], J[b]); if (d < bd) { bd = d; best = [a, b]; } }
+      if (!best) { if (keep === 'piece') hide(o); return; }
       const sa = sideOf(best[0]), sb = sideOf(best[1]);
       if (sa !== sb) {
         s.saved.push({ o, material: o.material });

@@ -48,7 +48,8 @@ test('the original duelist, bruiser and fencer set no levers, so they fight exac
 // same sword and round shield on both sides, so the gear draw cannot swamp the style; fixed ancestries
 // too, since frames differ in size (corners never share one, so red is human and blue an elf throughout)
 const GEAR = { weapon: 'sword', shield: 'round', blade: 'steel', element: 'none', armor: { head: 'iron', torso: 'iron', legs: 'iron' } };
-function profile(style, seeds = [31, 62, 93, 124, 155, 186, 217, 248]) {
+// 16 bouts each: with a three-flask belt, 8 was too few to keep sampling noise below the 1.5× gaps asserted below
+function profile(style, seeds = Array.from({ length: 16 }, (_, i) => 31 * (i + 1))) {
   const n = { attack: 0, feint: 0, grapple: 0, shove: 0, bash: 0, evade: 0, secs: 0, dist: 0, ticks: 0 };
   for (const seed of seeds) {
     const id = `custom-style-${style}-${seed}`;

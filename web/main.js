@@ -1,3 +1,6 @@
+import { hosted, listCharacters, saveReplay } from './storage.js';
+import { makeRng } from '../src/sim/rng.js';
+import { COUNTRIES } from '../src/sim/countries.js';
 // Steel Duel episode viewer.
 // Runs one best-of-N series locally (the sim never waits on the screen or on a slow agent) and plays it as a show:
 //   episode title → what the fighters see and control → gear picks → versus → unscored practice → countdown →
@@ -24,38 +27,47 @@ import { WEAPONS, ELEMENTS } from '../src/sim/catalog.js';
 import { POTIONS } from '../src/sim/potions.js';
 import { buildFeed } from '../src/sim/feed.js';
 import { skinFor } from '../src/sim/vanity.js';
-import { buildArena } from './arena.js';
+import { buildArena, skyEnvironment } from './arena.js';
 import { mapFor, MAPS } from './maps.js';
 import { makePost } from './post.js';
 import { Heft } from './heft.js';
 import { Flow } from './flow.js';
-import { loadKenshi, blendKenshi } from './kenshi-motion.js';
+import { loadKenshi, blendKenshi, pickMotion } from './kenshi-motion.js';
 import { Gore, cutFor, CUTS, restOf } from './gore.js';
 import { FighterView, lerpPose, MATERIAL_LOOK } from './fighter.js';
 import { CombatFX, GLOW, STAR } from './fx.js';
+import { SPARK } from './dot.js';
+import { stand, steady } from './stand.js';
+import { shapeKitGuard } from './kit-stance.js';
+import { setSkillTable } from '../src/sim/skills.js';
 import { Spectacle } from './spectacle.js';
 import { loadWorkshopArmor } from './workshop-armor.js';
 import { ShotView, SHOT_IMPACT } from './shots.js';
 import { BloodFX } from './blood.js';
+import { Remains } from './remains.js';
+import { SpellFX } from './spellfx.js';
 import { ArmorDebris } from './debris.js';
 import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
 import { sfx, isMuted, music, resumeSound, onSoundState } from './sound.js';
+import { SOULS, HDR } from './look.js';
+import { photoSky } from './pbr.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
 // Auto mode (?auto=1): a fresh random matchup every episode, both AIs pick their own gear, and the next
 // episode starts by itself a few seconds after the winner card. No input needed; Esc returns to the menu.
-const auto = q.get('auto') === '1';
+const customBouts = q.get('custom') === '1';
+const auto = customBouts || q.get('auto') === '1';
 const seed = (q.has('seed') && Number.isFinite(+q.get('seed')) ? +q.get('seed') : auto ? (Math.random() * 2 ** 31) | 0 : 7) >>> 0;
 // Menu picks (?red={json}&blue={json}) or an Auto roll become a run-time scenario; replays carry its definition.
 // Each AI's colour/flag/stance picks: the server's data/picks.json merged over the defaults (roster.js).
-try { const r = await fetch('/api/picks', { cache: 'no-store' }); if (r.ok) setActivePicks((await r.json()).picks ?? {}); } catch { /* defaults */ }
+if (!hosted) try { const r = await fetch('/api/picks', { cache: 'no-store' }); if (r.ok) setActivePicks((await r.json()).picks ?? {}); } catch { /* defaults */ }
 // Gauntlet (Auto): the winner stays on. ?king=<ai> keeps last episode's champion in the red corner against a
 // fresh challenger; ?streak counts the defences. A draw, or GAUNTLET_MAX defences, opens the field again.
 const GAUNTLET_MAX = 7;
-const king = auto && AI_IDS.includes(q.get('king')) ? q.get('king') : null;
+const king = auto && !customBouts && AI_IDS.includes(q.get('king')) ? q.get('king') : null;
 function gauntletMatchup(s0) {
   for (let i = 0; i < 400; i++) {
     const m = randomMatchup((s0 + i * 7919) >>> 0);
@@ -64,26 +76,55 @@ function gauntletMatchup(s0) {
   }
   return randomMatchup(s0);
 }
-const corners = auto ? (king ? gauntletMatchup(seed) : randomMatchup(seed)) : cornersFromParams(q);
-const scenario = corners ? registerScenario('custom-menu', scenarioFrom(corners))
+async function drawCustomPair() {
+  let error = 'load';
+  try {
+    const characters = await listCharacters();
+    if (Array.isArray(characters)) {
+      const roster = Array.from(new Map(characters.filter(c => c?.id).map(c => [c.id, c])).values());
+      if (roster.length >= 2) {
+        const random = makeRng(seed);
+        const red = random.pick(roster);
+        const blue = random.pick(roster.filter(character => character.id !== red.id));
+        return { red, blue };
+      }
+      error = 'roster';
+    }
+  } catch { /* The creator can show the failure and allow a retry. */ }
+  location.replace(`creator.html?customError=${error}`);
+  return new Promise(() => {});
+}
+const corners = customBouts ? await drawCustomPair()
+  : auto ? (king ? gauntletMatchup(seed) : randomMatchup(seed)) : cornersFromParams(q);
+const scenario = customBouts && corners
+  ? registerScenario('custom-characters', {
+      title: `${corners.red.name} vs ${corners.blue.name} · custom characters`, custom: true, customCharacters: true, maxTime: 600,
+      red: { name: corners.red.name, kind: 'custom', personality: corners.red.style, identity: { color: '#a84641', flag: Object.hasOwn(COUNTRIES, corners.red.country) ? corners.red.country : null, hair: corners.red.hair, empire: corners.red.empire, characterId: corners.red.id, maker: 'Custom fighter' },
+        constraints: { force: { weapon: corners.red.weapon, shield: corners.red.shield, ancestry: corners.red.race, armor: corners.red.armor, blade: corners.red.material, shieldMat: corners.red.shieldMat, spells: [corners.red.spell] } } },
+      blue: { name: corners.blue.name, kind: 'custom', personality: corners.blue.style, identity: { color: '#4684ad', flag: Object.hasOwn(COUNTRIES, corners.blue.country) ? corners.blue.country : null, hair: corners.blue.hair, empire: corners.blue.empire, characterId: corners.blue.id, maker: 'Custom fighter' },
+        constraints: { force: { weapon: corners.blue.weapon, shield: corners.blue.shield, ancestry: corners.blue.race, armor: corners.blue.armor, blade: corners.blue.material, shieldMat: corners.blue.shieldMat, spells: [corners.blue.spell] } } },
+    })
+  : corners ? registerScenario('custom-menu', scenarioFrom(corners))
   : SCENARIOS[q.get('scenario')] ? q.get('scenario') : DEFAULT_SCENARIO;
 const bestOf = Math.max(1, Math.round(num('bestOf', num('rounds', 3))));
 const practiceSec = Math.max(0, num('practice', 10));
 const simSpeed = Math.max(0.1, num('speed', 1));
-const clean = q.get('clean') === '1', publish = q.get('publish') !== '0', fast = q.get('fast') === '1';
+const clean = q.get('clean') === '1', publish = !hosted && q.get('publish') !== '0', fast = q.get('fast') === '1';
 document.body.classList.toggle('clean', clean);
 document.body.classList.toggle('full', q.get('full') === '1');
-if (q.get('auto') === '1') { const b = document.getElementById('autobadge'); b.textContent = `AUTO · EP ${+q.get('ep') || 1}${king ? ` · GAUNTLET ${+q.get('streak') || 1}` : ''}`; b.classList.remove('hidden'); }
+if (auto) { const b = document.getElementById('autobadge'); b.textContent = `${customBouts ? 'CUSTOM AUTO' : 'AUTO'} · EP ${+q.get('ep') || 1}${king ? ` · GAUNTLET ${+q.get('streak') || 1}` : ''}`; b.classList.remove('hidden'); }
 
 // Card and pause lengths, in seconds. Short on purpose: the fight is the show.
 const D = fast
   ? { intro: 0.6, explain: 0.6, gear: 0.6, versus: 0.4, count: 0.4, roundend: 0.5, freeze: 0.4, winner: 1e9 }
-  : { intro: 5, explain: 9, gear: 9, versus: 2.6, count: 2.4, roundend: 2.2, freeze: 2.8, winner: 1e9 };
+  : { intro: 5, explain: 9, gear: 9, versus: 2.6, count: 2.4, roundend: 4.2, freeze: 2.8, winner: 1e9 };
 if (auto) D.winner = num('next', fast ? 2 : 12);   // seconds on the winner card before the next Auto episode
 
 // ---------------------------------------------------------------- series
 // Shields wear and break by default (blocks cost the shield, not stamina); ?shieldBreak=0 turns it off and says so
 const shieldBreak = q.get('shieldBreak') !== '0';
+// each AI's lasting skill growth (src/sim/skills.js), loaded before the agents are built so it shapes this series
+if (!hosted) try { const r = await fetch('/api/skills', { cache: 'no-store' }); if (r.ok) setSkillTable(await r.json()); } catch { /* none yet */ }
 const series = new Series({ seed, scenario, rules, bestOf, ...(shieldBreak ? {} : { options: { shieldBreak: false } }) });
 const COLORS = ['red', 'blue'];
 const LO = { red: series.loadouts.red, blue: series.loadouts.blue };          // round 1 is unswapped: sim side = colour
@@ -113,10 +154,16 @@ const scene = new THREE.Scene();
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.32; pm.dispose(); }
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 camera.position.set(0, 3.4, ARENA.radius + 0.1); camera.lookAt(0, 0.9, 0);   // where the card orbit starts, inside the wall
+// souls (default, look.js): heavier, more painful impacts, a cold drained grade; barrow only by ?map=barrow
 const mapId = mapFor(q.get('map'), seed);           // cosmetic only: the sim never sees the map
-const arena = buildArena(scene, { radius: ARENA.radius, map: mapId });
+// SOULS / HDR are on by default now (look.js; ?classic=1 undoes the lot)
+const arena = buildArena(scene, { radius: ARENA.radius, map: mapId, hdr: HDR,
+  reducedWeather: matchMedia('(prefers-reduced-motion: reduce)').matches });
 const MAPDEF = MAPS[mapId] ?? MAPS.coliseum;
-const post = makePost(renderer, scene, camera, { enabled: q.get('fx') !== '0', grim: !!MAPDEF.grim });
+if (HDR) { skyEnvironment(renderer, scene, mapId); renderer.toneMappingExposure = MAPDEF.hdr?.exposure ?? 1.24; }
+if (SOULS && HDR) photoSky(renderer, scene, mapId, arena.sky, { env: MAPDEF.hdr?.env ?? 0.95 });   // photographed sky + its reflections (pbr.js)
+if (SOULS && !HDR) renderer.toneMappingExposure *= 0.95;
+const post = makePost(renderer, scene, camera, { enabled: q.get('fx') !== '0', grim: !!MAPDEF.grim, ao: HDR, souls: SOULS, grade: q.get('grade') ?? 'lands' });
 // weight on impact (view only): a heavy blow freezes the picture for a few frames (hitstop), a finishing blow
 // drops the fight into slow motion for a beat, and both kick the lens
 const impact = { stop: 0, slow: 0 };
@@ -129,7 +176,7 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const workshopLoaded = q.get('armor') !== 'classic' && await loadWorkshopArmor();
+const workshopLoaded = q.get('armor') === 'workshop' && await loadWorkshopArmor();
 const views = {};
 const IDS = series.identity ?? {};
 const SHADES = IDS.red && IDS.blue ? cornerColors(IDS.red.color, IDS.blue.color) : {};
@@ -145,7 +192,7 @@ const SPARK_N = 400;
 const sparkGeo = new THREE.BufferGeometry();
 sparkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARK_N * 3), 3));
 sparkGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(SPARK_N * 3), 3));
-const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: 0.05, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: 0.07, map: SPARK, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
 sparks.frustumCulled = false; scene.add(sparks);
 const sp = Array.from({ length: SPARK_N }, () => ({ life: 0, p: [0, -9, 0], v: [0, 0, 0], c: [1, 1, 1], g: 9 }));
 let spNext = 0;
@@ -205,6 +252,11 @@ const debris = new ArmorDebris(scene);
 const shots = new ShotView(scene, burst);
 // blood: sprays from wounds, drips while bleeding, splats on the sand (blood.js)
 const blood = new BloodFX(scene, vfxRng);
+// ?remains=1: the fallen and their blood stay on the floor for the rest of the match (remains.js; view only)
+const remains = q.get('remains') === '1' ? new Remains(scene, blood) : null;
+// ?spells=er: ice spikes out of the floor, billowing fire, lightning from the clouds with a scorch (spellfx.js; view only)
+const spellfx = q.get('spells') === 'er' || (SOULS && q.get('spells') !== 'base')
+  ? new SpellFX(scene, vfxRng) : null;
 const gore = new Gore(scene, (c) => new FighterView({ side: c, name: series.names[c], kind: series.kinds[c], fallbackFor: series.fallbackFor[c], loadout: LO[c], identity: IDS[c] ?? null, shades: SHADES[c] ?? null }), blood);
 // a swing's trail takes the enchantment's glow, else a pale tint of the blade's metal
 const trailCache = new Map();
@@ -270,7 +322,8 @@ function capture(m) {
   for (const c of COLORS) { const s = sn[series.simSide(c) === 'red' ? 0 : 1]; out[c] = { snap: s, pose: computePose(s) }; }
   return out;
 }
-function resetView() { gore.clear(); spectacle.reset(); for (const c of COLORS) delete floorSlam[c]; shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.reset('red'); flow.reset('blue'); prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); for(const c of COLORS) { brokenHelm[c] = (now_[c]?.snap?.armorCondition?.head ?? 1) <= .001; if(views[c])views[c].helmetShattered=brokenHelm[c]; }
+const shieldRecoil = {};
+function resetView() { for (const c of COLORS) delete shieldRecoil[c]; spellfx?.clear(); gore.clear(); spectacle.reset(); for (const c of COLORS) delete floorSlam[c]; shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.reset('red'); flow.reset('blue'); classicFlow.red = classicFlow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); for(const c of COLORS) { brokenHelm[c] = (now_[c]?.snap?.armorCondition?.head ?? 1) <= .001; if(views[c])views[c].helmetShattered=brokenHelm[c]; }
   rags = ragsOf(cur()); spawnRagdolls(); }
 
 // Ragdolls for fighters who go down, knocked down or defeated (view only: the sim and its hash never see them).
@@ -297,7 +350,9 @@ function blowOn(c, from, opp, sinceIdx) {
 }
 // A blade's finishing blow cuts the body apart where it landed (view only, see gore.js): the body's ragdoll is
 // copied, and each copy treats the other's side of the cut as ghosts.
+const SEVER = q.get('gore') !== '0';   // severing finishers stay on (user: gore in, censorship out); ?gore=0 turns them off
 function severIf(c, body, blow) {
+  if (!SEVER) return;
   const o = COLORS.find((x) => x !== c);
   const key = cutFor(blow, now_[o]?.snap?.loadout?.weapon, cur().world.tick);
   if (!key) return;
@@ -358,11 +413,41 @@ function poseFor(c, alpha) {
 }
 // Flow (flow.js): the drawn body follows the hefted pose through a critically damped spring, so a change of state
 // blends with continuous velocity instead of snapping between ticks. Ragdolls and get-ups bypass it. View only.
+const modernMotion = q.get('motion') === 'modern' || (!q.has('motion') && q.get('classic') !== '1');
+const FLOW_TAU = 0.045, FLOW_SNAP = 0.9;              // seconds; a jump bigger than this (metres) is a cut, not motion
+const classicFlow = { red: null, blue: null };
+function classicFlowPose(c, p, dt) {
+  const s = classicFlow[c];
+  if (!p) { classicFlow[c] = null; return p; }
+  if (!s || rags[c] || rags.up[c] || !(dt >= 0)) { classicFlow[c] = p && !rags[c] ? clonePose(p) : null; return p; }
+  if (Math.hypot(...[0, 1, 2].map((i) => p.joints.pelvis[i] - s.joints.pelvis[i])) > FLOW_SNAP) { classicFlow[c] = clonePose(p); return p; }
+  const k = dt > 0 ? 1 - Math.exp(-dt / FLOW_TAU) : 0;
+  const E = (a, b) => { a[0] += (b[0] - a[0]) * k; a[1] += (b[1] - a[1]) * k; a[2] += (b[2] - a[2]) * k; return a; };
+  for (const j in p.joints) s.joints[j] = s.joints[j] ? E(s.joints[j], p.joints[j]) : [...p.joints[j]];
+  const off = (w, hand) => [w[0] - hand[0], w[1] - hand[1], w[2] - hand[2]];
+  const at = (hand, o) => [hand[0] + o[0], hand[1] + o[1], hand[2] + o[2]];
+  const g = p.weapon.grip;
+  const distance = (h) => Math.hypot(...off(g, p.joints[h]));
+  const hand = g && distance('handL') + 0.01 < distance('handR') ? 'handL' : 'handR';
+  const hR = s.joints[hand], oa = off(p.weapon.a, p.joints[hand]), ob = off(p.weapon.b, p.joints[hand]);
+  const out = { ...p, joints: { ...s.joints }, weapon: { ...p.weapon, a: at(hR, oa), b: at(hR, ob), ...(g ? { grip: at(hR, off(g, p.joints[hand])) } : {}) } };
+  if (p.shield) { s.shield = s.shield ? { ...p.shield, center: E(s.shield.center, p.shield.center), normal: E(s.shield.normal, p.shield.normal) } : clonePose({ joints: {}, shield: p.shield }).shield; out.shield = { ...p.shield, center: [...s.shield.center], normal: [...s.shield.normal] }; }
+  else s.shield = null;
+  if (p.flask) out.flask = { ...p.flask, at: [...s.joints.handL] };
+  return out;
+}
 const flow = new Flow();
 let kenshiMotion = null;
 const kenshiDebug = q.get('motionDebug') === '1' ? Object.assign(document.createElement('output'), { id: 'kenshi-debug' }) : null;
 if (kenshiDebug) document.body.append(kenshiDebug);
-if (q.get('kenshi') !== '0') void loadKenshi().then(pack => { kenshiMotion = pack; });
+if (modernMotion && !hosted && q.get('kenshi') !== '0') void loadKenshi().then(pack => { kenshiMotion = pack; });
+// Original Blender-keyed weapon actions. Use ?anim=base to compare with the prior motion.
+let erMotion = null;
+const anim = q.get('anim');
+if (modernMotion && anim !== 'base') {
+  void loadKenshi(new URL('./models/er-moves.json', import.meta.url).href).then(pack => { erMotion = pack; });
+}
+const STOOP = q.get('stand') === '0';   // ?stand=0 draws the sim's own crouch (see stand.js)
 function flowPose(c, p, dt, ref) {
   if (!p || rags[c] || rags.up[c]) { flow.reset(c); return p; }
   return flow.apply(c, p, dt, now_[c].snap, ref);
@@ -380,8 +465,15 @@ function onEvent(e) {
   const m = cur();
   const col = (id) => (id === 'red' || id === 'blue' ? series.colorOf(id) : null);
   const poseOf = (id) => now_?.[col(id)]?.pose;
+  if (e.by === 'shield' && ['block', 'glance', 'parry', 'shot_block'].includes(e.type) && col(e.who)) {
+    shieldRecoil[col(e.who)] = {
+      start: m.world.t,
+      strength: e.type === 'glance' ? .045 : Math.min(.12, .065 + (e.stagger ?? 0) * .12),
+    };
+  }
   if (STATUS_TYPES.has(e.type) && e.text) status = named(e.text);
   logLine(e);
+  if (spellfx) spellfx.event(e, e.at ?? (e.shot != null ? shots?.where(e.shot) : null) ?? (e.type === 'shot_hit' ? poseOf(e.who)?.joints?.chest : null));
   if (e.type === 'bolt' && e.at) {
     spectacle.bolt(e.at);
     spectacle.shock(e.at, '#daccff', .82);
@@ -532,7 +624,7 @@ function enter(phase) {
 }
 function afterRound() {
   if (series.over) return go('winner');
-  series.nextRound(); setBanners(); resetView(); go('versus');
+  series.nextRound(); setBanners(); resetView(); remains?.commit(); go('versus');
 }
 
 // Pick the round's key moment: the finishing blow if there was one, else the biggest swing in the fight.
@@ -678,7 +770,7 @@ function tickShow(dt) {
       const row = series.rounds[series.rounds.length - 1];
       S.banner = `Round ${row.n} · ${row.winner ? series.names[row.winner] : 'draw'}`;
       status = `Between rounds: ${row.winner ? series.names[row.winner] + ' takes round ' + row.n : 'round ' + row.n + ' drawn'} (${row.reason ?? ''}) · ${series.wins.red}–${series.wins.blue}`;
-      if (S.t > D.roundend) { if (startReplay(row)) go('replay'); else afterRound(); }
+      if (S.t > D.roundend) { remains?.capture(COLORS.filter((c) => isDown(now_?.[c]?.snap.state)).flatMap((c) => [views[c]?.g, gore.on[c]?.pv.g])); if (startReplay(row)) go('replay'); else afterRound(); }
       break;
     }
     case 'replay': {
@@ -697,7 +789,7 @@ function tickShow(dt) {
       break;
     }
     case 'winner':
-      if (auto && S.t >= D.winner) nextEpisode();
+      if (auto && S.t >= D.winner && (S.saved !== 'saving' || S.t >= D.winner + 8)) nextEpisode();
       break;
   }
 }
@@ -719,9 +811,14 @@ function nextEpisode() {
 function saveSeries() {
   if (S.saved) return;
   S.saved = 'saving';
-  fetch('/api/replay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(series.toReplay()) })
-    .then((r) => r.json()).then((j) => { S.saved = j.saved ?? 'saved'; toast(`Series replay saved: ${S.saved}`); })
-    .catch(() => { S.saved = 'failed'; toast('Could not save the series replay (is npm run serve running?)'); });
+  saveReplay(series.toReplay())
+    .then((j) => {
+      if (!j.saved) throw new Error('Missing save confirmation');
+      S.saved = j.saved;
+      S.memory = { state: 'saved', grown: Array.isArray(j.grown) ? j.grown : [] };
+      toast(`Series replay saved: ${S.saved}`);
+    })
+    .catch(() => { S.saved = 'failed'; toast('Could not save the series replay from this session'); });
 }
 const toastEl = document.getElementById('toast');
 const soundPrompt = document.createElement('button');
@@ -743,7 +840,7 @@ function feedPhase() { return S.phase; }
 function makeDoc() {
   const real = S.phase === 'fight' || S.phase === 'practice' ? (performance.now() - S.roundStart) / 1000 : null;
   const replay = replayPlan ? { label: replayPlan.label, round: replayPlan.row.n, tick: cur().world.tick } : null;
-  return buildFeed({ series, match: cur(), phase: feedPhase(), seq: ++seq, wallTime: Date.now(), replay, vanity, episode, banner: S.banner, status, breakdown: S.breakdown, realTime: real, map: { id: arena.map, name: arena.mapName } });
+  return buildFeed({ series, match: cur(), phase: feedPhase(), seq: ++seq, wallTime: Date.now(), replay, vanity, episode, banner: S.banner, status, breakdown: S.breakdown, memory: S.memory ?? { state: S.saved === 'failed' ? 'failed' : 'saving', grown: [] }, realTime: real, map: { id: arena.map, name: arena.mapName } });
 }
 // Which game window this is, for the overlay: the newest window opened owns the live feed, so a second
 // window (or a test page) never makes the overlay flicker between two fights. "<opened ms>.<random>"
@@ -781,7 +878,11 @@ const SHOTS = {
   crane: { fov: 44, hold: [4, 6], w: 1.4, label: 'Crane' },
 };
 const CAM_MODES = ['director', ...Object.keys(SHOTS)];
-const dirc = { mode: CAM_MODES.includes(q.get('cam')) ? q.get('cam') : 'director', shot: 'wide', who: 'red', t: 0, hold: 6, cut: false, rng: (seed ^ 0x2545f491) >>> 0, fov: 40 };
+const RIDERS = q.get('riders') === '1';
+// ?view=er: the broadcast wide shot drops to chest height and stands further back, side-on, like the reference
+// tournament recordings (a long, low lens across the floor rather than a look down from the stand)
+const ERVIEW = q.get('view') === 'er' || (SOULS && q.get('view') !== 'high');   // the low, wide over-the-arena view is the default look now; ?view=high is the old one
+const dirc = { mode: CAM_MODES.includes(q.get('cam')) ? q.get('cam') : (ERVIEW ? 'wide' : 'director'), shot: 'wide', who: 'red', t: 0, hold: 6, cut: false, rng: (seed ^ 0x2545f491) >>> 0, fov: 40 };
 const drand = () => { dirc.rng = (Math.imul(dirc.rng, 1664525) + 1013904223) >>> 0; return dirc.rng / 4294967296; };
 const lastPose = {};
 function cutTo(shot, who = dirc.who) {
@@ -799,20 +900,31 @@ function direct(dt, live) {
   if (dirc.t < dirc.hold) return;
   if (dirc.shot !== 'wide') return cutTo('wide');
   const R = now_.red.snap.pos, B = now_.blue.snap.pos, sep = Math.hypot(B[0] - R[0], B[2] - R[2]);
-  const pool = Object.entries(SHOTS).filter(([k, d]) => k !== 'wide' && d.w && (!d.rider || (both && sep < 4.5)));
+  // the reference fights (Elden Ring AI-vs-AI recordings) hold a wide side-on shot: rider shots (first person, chest,
+  // weapon, over the shoulder) filled the frame with a helmet or a back, so the director only uses them with ?riders=1
+  const pool = Object.entries(SHOTS).filter(([k, d]) => k !== 'wide' && d.w && (!d.rider || (RIDERS && both && sep < 4.5)));
   let tot = pool.reduce((a, [, d]) => a + d.w, 0), x = drand() * tot, pick = pool[0][0];
   for (const [k, d] of pool) { x -= d.w; if (x <= 0) { pick = k; break; } }
   cutTo(pick, drand() < 0.5 ? 'red' : 'blue');
 }
 // big moments hand the director a cut back to the wide shot, held a little longer
+const nanPose = (q) => !!q?.joints && !Object.values(q.joints).every((v) => Number.isFinite(v[0] + v[1] + v[2]));
+const nanSeen = {}, goodPose = {};
+const swungSeq = {};
 function directorEvent(e) {
   // sound: one place for every match event (the viewer replays them in order, so sound stays in step with the blows)
   const mma = (id) => { const lo = cur().world?.fighters?.find((f) => f.id === id)?.loadout; return lo?.weapon === 'unarmed' && (lo.shield ?? 'none') === 'none'; };
+  const shieldMaterial = () => cur().world?.fighters?.find(f => f.id === e.who)?.loadout?.shieldMat ?? 'wood';
   if (mma(e.who) && (e.type === 'hit' || e.type === 'punch')) sfx.mmaPunch();
   else if (mma(e.who) && ['kick', 'clinch', 'throw', 'choke'].includes(e.type)) sfx.mmaHeavy();
-  else if (e.type === 'hit') { if (e.counter) sfx.parry(); else sfx.hit(e.damage); }
+  else if (e.type === 'hit') {
+    const attacker = cur().world?.fighters?.find(f => f.id === e.who);
+    const weapon = WEAPONS[attacker?.loadout?.weapon];
+    const edged = !e.haft && e.style !== 'thrust' && (weapon?.damage?.cut ?? 0) > 0;
+    if (edged) sfx.slashContact(e.damage, e.counter); else sfx.hit(e.damage);
+  }
   else if (e.type === 'parry') sfx.parry();
-  else if (e.type === 'block' || e.type === 'glance') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
+  else if (e.type === 'block' || e.type === 'glance') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(shieldMaterial()); }
   else if (e.type === 'kick' || e.type === 'punch' || e.type === 'bash') sfx.kick();
   else if (['shove', 'throw'].includes(e.type)) sfx.whoosh(e.type === 'shove' ? 0.8 : 1);
   else if (e.type === 'knockdown') sfx.knockdown();
@@ -822,20 +934,21 @@ function directorEvent(e) {
   else if (e.type === 'shot_hit') sfx.shotHit(e.ranged);
   else if (e.type === 'reflect') sfx.reflect();
   else if (e.type === 'shot_parry') sfx.parry();
-  else if (e.type === 'shot_block') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(); }
+  else if (e.type === 'shot_block') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(shieldMaterial()); }
   else if (e.type === 'shot_dodge') sfx.whoosh(1.3);
   // the score heats up with every blow that lands, most of all the heavy ones
   if (e.type === 'hit' || e.type === 'shot_hit') music.heat(Math.min(0.25, 0.06 + (e.damage ?? 8) * 0.008));
   else if (['knockdown', 'armor_break', 'shield_break'].includes(e.type)) music.heat(0.3);
   if (e.type === 'knockdown') sfx.dust();
   // impacts shake the camera: a solid hit a little, a knockdown more, the blow that ends it most of all
-  if (e.type === 'hit') kick(Math.min(0.34, 0.08 + (e.damage ?? 10) * 0.008));
+  if (e.type === 'hit') kick(SOULS ? Math.min(0.5, 0.12 + (e.damage ?? 10) * 0.012) : Math.min(0.34, 0.08 + (e.damage ?? 10) * 0.008));
   else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
   else if (e.type === 'knockdown') kick(0.25);
   else if (e.type === 'armor_break' || e.type === 'shield_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
   if (S.phase === 'fight') {
-    if (e.type === 'hit' && (e.damage ?? 0) >= 14) { impact.stop = Math.max(impact.stop, Math.min(0.11, 0.04 + e.damage * 0.002)); post.punch(Math.min(1, e.damage / 30)); }
+    if (SOULS && e.type === 'hit' && (e.damage ?? 0) >= 5) { impact.stop = Math.max(impact.stop, Math.min(0.17, 0.05 + e.damage * 0.0035)); post.punch(Math.min(1, 0.3 + e.damage / 25)); }
+    else if (e.type === 'hit' && (e.damage ?? 0) >= 14) { impact.stop = Math.max(impact.stop, Math.min(0.11, 0.04 + e.damage * 0.002)); post.punch(Math.min(1, e.damage / 30)); }
     else if (e.type === 'hit') post.punch(0.2);
     else if (e.type === 'armor_break' || e.type === 'shield_break') { impact.stop = 0.12; post.punch(1); }
     else if (e.type === 'knockdown') post.punch(0.5);
@@ -942,8 +1055,11 @@ function updateCamera(dt, time) {
     let want = cam.axis + Math.PI / 2 + 0.22 * Math.sin(time * 0.07);
     let d = want - cam.ang; d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.ang += Math.sign(d) * Math.min(Math.abs(d), dt * 0.7);
-    const dist = Math.min(8.2, Math.max(4.8, sep * 1.25 + 3.6)), h = MAPDEF.grim ? 1.3 + sep * 0.07 : 2.1 + sep * 0.14;   // the wastes shoot low, so the sky and the far dunes sit behind the fight
-    goalTarget = new THREE.Vector3(mid[0], MAPDEF.grim ? 1.2 : 1.0, mid[1]);
+    const dist = ERVIEW ? Math.min(9, Math.max(4.7, 3.65 + sep * 1.15))
+      : Math.min(8.2, Math.max(4.8, sep * 1.25 + 3.6));
+    const h = ERVIEW ? 1.38 + sep * .055 : MAPDEF.grim ? 1.3 + sep * .07 : 2.1 + sep * .14;
+    if (ERVIEW) fov = Math.min(49, 39 + Math.max(0, sep - 3) * 1.5);
+    goalTarget = new THREE.Vector3(mid[0], ERVIEW ? 1.0 : MAPDEF.grim ? 1.2 : 1.0, mid[1]);
     goalPos = new THREE.Vector3(mid[0] + Math.cos(cam.ang) * dist, h, mid[1] + Math.sin(cam.ang) * dist);
     const rh = Math.hypot(goalPos.x, goalPos.z);
     if (rh > CAM_R) {
@@ -990,7 +1106,7 @@ function updateCamera(dt, time) {
     const mine = SHOTS[dirc.shot].rider && dirc.who === c && !carded;
     v.label.visible = !mine;
     const pov = mine && (dirc.shot === 'pov' || dirc.shot === 'chest');
-    if (v.head) v.head.visible = !pov;
+    if (pov && v.head) v.head.visible = false; // apply() owns visibility; the camera only hides.
     // Camera visibility is subtractive: it must never resurrect broken equipment.
     if (v.helm) v.helm.visible = !pov && !!v._helmOn && !v.helmetShattered;
     if (v.shieldGrp && mine && dirc.shot === 'pov') v.shieldGrp.visible = false;   // its own shield would fill the frame (apply() re-shows it each frame)
@@ -1061,6 +1177,20 @@ setInterval(() => {
   const limit = { fight: 900 / simSpeed + 120, practice: 600 / simSpeed, replay: 120, winner: (D.winner ?? 12) + 60 }[S.phase] ?? 180;
   if (S.t > limit) { console.error(`auto watchdog: stuck in ${S.phase} for ${S.t | 0}s`); nextEpisode(); }
 }, 5000);
+function braceShield(pose, reaction, time) {
+  if (!pose.shield || !reaction || pose.rag) return pose;
+  const phase = Math.max(0, (time - reaction.start) / .22);
+  if (phase >= 1) return pose;
+  // Quick compression into the off arm, then a slower recovery. Shield and hand move together.
+  const amount = reaction.strength * (phase < .19 ? phase / .19 : ((1 - phase) / .81) ** 2);
+  const n = pose.shield.normal;
+  const shift = (point, gain) => point.map((coord, i) => coord - amount * n[i] * gain);
+  const joints = { ...pose.joints };
+  joints.handL = shift(joints.handL, 1);
+  joints.elbowL = shift(joints.elbowL, .62);
+  joints.shoulderL = shift(joints.shoulderL, .28);
+  return { ...pose, joints, shield: { ...pose.shield, center: shift(pose.shield.center, 1) } };
+}
 function frameBody(t) {
   const dt = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t; clock += dt;
   if (cur() !== lastMatch) resetView();
@@ -1069,13 +1199,33 @@ function frameBody(t) {
   const alpha = Math.max(0, Math.min(1, acc / DT));
   for (const c of COLORS) {
     const simPose=poseFor(c,alpha);
-    const authored=rags[c]||rags.up[c]?simPose:blendKenshi(kenshiMotion,simPose,now_[c].snap,{seed:cur().seed,clock:cur().world.t});
+    const authored=!modernMotion||rags[c]||rags.up[c]?simPose:blendKenshi(pickMotion(erMotion,kenshiMotion,now_[c].snap),simPose,now_[c].snap,{seed:cur().seed,clock:cur().world.t});
     // Commit to one body-motion source per frame. Stacking Heft's torso turn on a source clip
     // was multiplying shoulder and elbow movement during the same swing.
-    const imported=authored?.kenshiClip?authored:heft.apply(c,simPose,now_[c].snap);
-    const p = flowPose(c, imported, replayPlan?.frozen === 1 ? 0 : dt * ragRate, simPose);
+    const fallbackPose = q.get('motion') === 'original' || rags[c] || rags.up[c] ? simPose : shapeKitGuard(simPose, now_[c].snap);
+    const imported=!modernMotion || authored?.kenshiClip ? authored : heft.apply(c,fallbackPose,now_[c].snap);
+    const stood = !modernMotion || rags[c] || STOOP ? imported : stand(steady(imported, simPose, now_[c].snap), now_[c].snap, !!rags.up[c]);
+    const poseDt = replayPlan?.frozen === 1 ? 0 : dt * ragRate;
+    const carry = fallbackPose;
+    let p = modernMotion ? flowPose(c, stood, poseDt, simPose) : classicFlowPose(c, carry, poseDt);
+    if (modernMotion) p = braceShield(p, shieldRecoil[c], cur().world.t + alpha * DT);
+    // a pose with a NaN joint must never reach the views: it blanks the fighter, and the gore cut plane built from it
+    // throws inside three's uniform upload, which kills the whole frame (the black box over a final blow). Keep the
+    // last good pose, and note once which stage first went bad.
+    if (nanPose(p)) {
+      if (!nanSeen[c]) { nanSeen[c] = [['sim', simPose], ['authored', authored], ['imported', imported], ['stood', stood], ['flow', p]].find(([, q]) => nanPose(q))?.[0] ?? '?'; console.warn('pose NaN', c, 'first at', nanSeen[c], 'state', now_[c].snap.state, now_[c].snap.action?.kind); (window.__nan ??= {})[c] = nanSeen[c]; }
+      p = goodPose[c] ?? (nanPose(simPose) ? null : simPose);
+      if (!p) continue;
+    } else goodPose[c] = p;
     lastPose[c] = p;
     const snap = now_[c].snap, a = snap.action;
+    // a weapon coming round makes the air rush the moment its swing releases (once per swing, by action seq)
+    if (!rags[c] && (a?.kind === 'attack' || a?.kind === 'counter') && a.phase === 'active' && swungSeq[c] !== a.seq && !replayPlan?.frozen) {
+      swungSeq[c] = a.seq;
+      const weapon = WEAPONS[snap.loadout.weapon];
+      if (weapon?.category === 'whip') sfx.lashSwing();
+      else sfx.swing(weapon?.mass ?? 1.5);
+    }
     if (!rags[c] && snap.loadout.weapon === 'maul' && a?.kind === 'attack' && a.phase === 'active' &&
         a.style === 'overhead' && a.t / a.dur > .50 && p.weapon.b[1] <= .28 && floorSlam[c] !== a.seq) {
       floorSlam[c] = a.seq;
@@ -1087,6 +1237,9 @@ function frameBody(t) {
     if (views[c].helm && !brokenHelm[c] && (snap.armorCondition?.head ?? 1) <= .001) {
       brokenHelm[c]=true; views[c].helmetShattered=true; debris.shatterHelmet(views[c].helm,p.joints.head);
     }
+    const spell = a?.kind === 'shoot' && a.phase === 'windup' ? RANGED[a.ranged] : null;
+    spellfx?.charge(c, spell?.magic ? p.joints.handL : null, spell?.color ?? '#aacfff',
+      spell && a.dur > 0 ? a.t / a.dur : 0, cur().world.t);
     views[c].apply(p, now_[c].snap, clock, dt);
     const src = (rags[c] && rags.cut?.[c]) || null, gs = gore.sync(c, src, views[c]);
     if (gs) { const pp = src.rag.pose(); gs.pv.helmetShattered=views[c].helmetShattered; gs.pv.apply(pp, now_[c].snap, clock, dt); gore.frame(c, p, pp, replayPlan?.frozen === 1 ? 0 : dt * ragRate); }
@@ -1095,11 +1248,12 @@ function frameBody(t) {
   if (colGrp.visible) drawColliders(COLORS.map((c) => now_[c].pose && { ...now_[c].pose, strike: WEAPONS[now_[c].snap.loadout.weapon]?.strike }));
   shots.sync(cur().world.projectiles, alpha, dt);
   spectacle.update(cur().world.zones, replayPlan?.frozen === 1 ? 0 : dt * ragRate);
+  spellfx?.update(replayPlan?.frozen === 1 ? 0 : dt * ragRate);
   heft.update(dt * ragRate);
   updateSparks(dt);
   updateDust(dt * Math.max(ragRate, 0.25));
   blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
-  for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout));
+  for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout), views[c].lash?.p, S.paused || replayPlan?.frozen ? 0 : dt * ragRate);
   fx.update(dt, camera);
   debris.update(dt * ragRate, S.paused ? 0 : dt);
   arena.update(clock, dt);
@@ -1119,7 +1273,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'h') document.body.classList.toggle('nohud');
   else if (k === 'm') toast(isMuted() ? 'Sound off' : 'Sound on');   // sound.js toggles it; this only says so
   else if (k === 'c') { dirc.mode = CAM_MODES[(CAM_MODES.indexOf(dirc.mode) + 1) % CAM_MODES.length]; toast(dirc.mode === 'director' ? 'Camera: director' : `Camera: ${SHOTS[dirc.mode].label ?? 'wide'} (locked)`); }
-  else if (k === 'escape') location.href = '/web/menu.html';
+  else if (k === 'escape') location.href = 'menu.html';
   else if (k === 'n') { if (['intro', 'explain', 'gear', 'versus', 'countdown', 'roundend'].includes(S.phase)) S.t = 1e6; }
 });
 

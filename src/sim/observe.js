@@ -41,16 +41,18 @@ export function buildObservation(world, i) {
       clinch: me.clinch ? { role: me.clinch.role, mode: me.clinch.mode ?? 'clinch', t: round(me.clinch.t, 100), choice: me.clinch.choice, tries: me.clinch.tries ?? 0 } : null,
       loadout: me.loadout, profile: me.profile, frame: frameOf(me.loadout), reach: reachOf(me.loadout), sweet: sweetReach(me.loadout.weapon),
       shieldRaise: round(me.shieldRaise, 100), shieldCondition: round(me.shieldBroken ? 0 : me.shieldCondition, 100), armorCondition: { ...me.armorCondition }, balance: round(me.balance, 100),
-      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, spellReady: world.t >= (me.spellReadyAt ?? 0), spells: [...(me.spells ?? [])], rooted: world.t < (me.rootUntil ?? -1), punishReady: Math.max(0, round((me.punishUntil ?? -1) - world.t, 100)), range: weaponRange(me.loadout.weapon),
-      // my flask for this round: which one, whether it is drunk, and how long it still works
+      weapon: WEAPONS[me.loadout.weapon], shield: SHIELDS[me.shieldBroken ? 'none' : me.loadout.shield], shieldBroken: !!me.shieldBroken, spellReady: world.t >= (me.spellReadyAt ?? 0), spells: [...(me.spells ?? [])], rooted: world.t < (me.rootUntil ?? -1), punishReady: Math.max(0, round((me.punishUntil ?? -1) - world.t, 100)), range: weaponRange(me.loadout.weapon, world.options.flexibleLashes),
+      // my flasks for this round (potion = the headline one): which, whether drunk, and how long each still works
+      flasks: (me.flasks ?? []).map((p) => ({ id: p.id, drunk: p.drunk, live: p.drunk && world.t < p.until, left: p.drunk ? round(Math.max(0, p.until - world.t), 10) : 0 })),
       potion: me.potion ? { id: me.potion.id, drunk: me.potion.drunk, live: me.potion.drunk && world.t < me.potion.until, left: me.potion.drunk ? round(Math.max(0, me.potion.until - world.t), 10) : 0 } : null,
     },
     opp: {
       id: opp.id, ...o, loadout: opp.loadout, frame: frameOf(opp.loadout), reach: reachOf(opp.loadout), sweet: sweetReach(opp.loadout.weapon),
       weapon: WEAPONS[opp.loadout.weapon], shield: SHIELDS[opp.shieldBroken ? 'none' : opp.loadout.shield], shieldBroken: !!opp.shieldBroken,
       shieldCondition: round(opp.shieldBroken ? 0 : opp.shieldCondition, 10),   // splinters are plain to see
-      range: weaponRange(opp.loadout.weapon),
+      range: weaponRange(opp.loadout.weapon, world.options.flexibleLashes),
       // you only learn which flask they carry when you see them drink it
+      flasks: (opp.flasks ?? []).map((p) => (p.drunk ? { id: p.id, drunk: true } : { drunk: false })),
       potion: opp.potion ? (opp.potion.drunk ? { id: opp.potion.id, drunk: true } : { drunk: false }) : null,
     },
     rel: {

@@ -31,11 +31,14 @@ const segDist = (p, a, b) => { const ab = sub(b, a), t = Math.max(0, Math.min(1,
 export const FLOW = {
   omega: 44,     // rad/s: a critically damped spring trails a steady motion by 2/omega, about 45 ms (the old pass's lag)
   snap: 0.9,     // metres: a pelvis jump bigger than this is a cut (new round, replay seek), not motion
-  pole: 16,      // rad/s: how fast an elbow's bend direction turns to a new side (it never flips in one frame)
+  pole: 26,      // rad/s: the spring on an elbow's bend direction (it never flips in one frame)
+  // foot lock: a planted foot stays put until the body has drifted this far from it, then steps to catch up
+  plant: { low: 0.1, drift: 0.15, step: 26, lift: 0.4, maxLift: 0.07 },
+  // the trunk moves nearly as one block now: a head trailing at 24 rad/s bobbed on every shuffle (user: "wiggle")
   // overlapping action: the hips lead, the trunk follows, the head trails a little behind, so a turn or a lunge
   // ripples up the body instead of moving it as one block. The weapon hand stays at the base rate: it carries the
   // blade, and the trail and sparks are drawn from where it is.
-  joint: { pelvis: 56, hipL: 60, hipR: 60, kneeL: 60, kneeR: 60, ankleL: 64, ankleR: 64, chest: 40, neck: 32, head: 24, elbowR: 40, elbowL: 36, handL: 38 },
+  joint: { pelvis: 56, hipL: 60, hipR: 60, kneeL: 60, kneeR: 60, ankleL: 64, ankleR: 64, chest: 46, neck: 44, head: 42, elbowR: 40, elbowL: 36, handL: 38 },
 };
 const SPINE = [['pelvis', 'chest'], ['chest', 'neck'], ['neck', 'head']];
 
@@ -67,9 +70,10 @@ export class Flow {
     s.time += dt;
     const phase = s.time + (c === 'blue' ? 1.13 : 0);
     const side = unit(sub(p.joints.shoulderR ?? p.joints.pelvis, p.joints.shoulderL ?? p.joints.pelvis), [1, 0, 0]);
-    const shift = mul(side, Math.sin(phase * 1.85) * 0.018 * s.idle);
-    const breath = Math.sin(phase * 3.3) * 0.014 * s.idle;
-    const weights = { pelvis: 0.70, hipL: 0.70, hipR: 0.70, kneeL: 0.26, kneeR: 0.26, chest: 1, neck: 0.92, head: 0.75, shoulderL: 1, shoulderR: 1 };
+    // a slow breath in the chest only: the old side-to-side weight shift read as the fighters wiggling (user)
+    const shift = mul(side, 0);
+    const breath = Math.sin(phase * 1.6) * 0.006 * s.idle;
+    const weights = { chest: 1, neck: 0.9, head: 0.8, shoulderL: 1, shoulderR: 1 };
     for (const j in p.joints) {
       if (!s.x[j]) { s.x[j] = [...p.joints[j]]; s.v[j] = [0, 0, 0]; continue; }
       const w = weights[j] ?? 0;
@@ -95,8 +99,12 @@ export class Flow {
       const sh = J[`shoulder${sd}`], el = `elbow${sd}`, hd = `hand${sd}`;
       if (!sh || !J[el] || !J[hd]) continue;
       if (sd === 'L' && offOnGrip) J[hd] = add(J.handR, sub(T.handL, T.handR));   // the off hand stays where it grips
-      ik(J, T, sh, `shoulder${sd}`, el, hd, s.pole ??= {}, sd, 1 - Math.exp(-FLOW.pole * dt), bl);
+      ik(J, T, sh, `shoulder${sd}`, el, hd, s.pole ??= {}, sd, dt, bl);
     }
+    // 5: planted feet. The sim moves a foot while it is still on the floor (measured: 0.5 m/s mean slide while
+    // planted), which reads as skating. A low foot is pinned where it landed; once the body has drifted too far from
+    // it, or the sim lifts it, it steps to catch up on a little arc. The knee is re-solved for the pinned foot.
+    if (dt > 0) for (const sd of ['L', 'R']) plantFoot(J, T, sd, s, dt, bl);
     const out = { ...p, joints: J };
     if (W?.a && W?.b && T.handR) {
       const hand = leftWeapon ? 'handL' : 'handR';
@@ -113,13 +121,53 @@ export class Flow {
     return out;
   }
 }
+function plantFoot(J, T, sd, s, dt, bl) {
+  const an = `ankle${sd}`, kn = `knee${sd}`, hp = `hip${sd}`, P = FLOW.plant;
+  if (!J[an] || !J[kn] || !J[hp]) return;
+  const tgt = J[an], other = s.feet?.[sd === 'L' ? 'R' : 'L'];
+  const F = ((s.feet ??= {})[sd] ??= { at: [...tgt], v: [0, 0, 0], mode: 'step', from: 0, t: 1 });
+  const thigh = bl(hp, kn), shin = bl(kn, an), reach = (thigh + shin) * 0.985;
+  const low = (T[an]?.[1] ?? tgt[1]) < P.low;
+  const flatD = Math.hypot(F.at[0] - tgt[0], F.at[2] - tgt[2]);
+  if (F.mode === 'plant') {
+    const busy = other?.mode === 'step' && flatD < P.drift * 1.7;   // one foot steps at a time unless it must
+    if (!low || dist(J[hp], [F.at[0], tgt[1], F.at[2]]) > reach || (flatD > P.drift && !busy)) { F.mode = 'step'; F.v = [0, 0, 0]; F.from = flatD; F.t = 0; }
+  }
+  if (F.mode === 'step') {
+    // a step lifts, then travels, then sets down: the foot leaves the floor over the first ~70 ms before it moves
+    // across (a foot that slid out first read as scraping), and the lift fades out over the last stretch
+    F.t += dt;
+    const ss = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const w = P.step * (0.15 + 0.85 * ss(0.01, 0.07, F.t)), e = Math.exp(-w * dt);
+    for (let i = 0; i < 3; i++) { const d = F.at[i] - tgt[i], q = (F.v[i] + w * d) * dt; F.at[i] = tgt[i] + (d + q) * e; F.v[i] = (F.v[i] - w * q) * e; }
+    const left = Math.hypot(F.at[0] - tgt[0], F.at[2] - tgt[2]);
+    if (low && left < 0.012 && Math.hypot(F.v[0], F.v[2]) < 0.6) F.mode = 'plant';
+    const H = Math.min(P.maxLift, F.from * P.lift);
+    J[an] = [F.at[0], tgt[1] + H * ss(0, 0.07, F.t) * (F.from > 0.02 ? ss(0, 0.45, left / F.from) : 0), F.at[2]];
+  } else J[an] = [F.at[0], tgt[1], F.at[2]];
+  // knee: two bones from the hip to the (possibly pinned) ankle, bending toward where the sprung knee is
+  let ax = sub(J[an], J[hp]), d = len(ax);
+  if (d > reach) { J[an] = add(J[hp], mul(unit(ax), reach)); ax = sub(J[an], J[hp]); d = reach; F.at[0] = J[an][0]; F.at[2] = J[an][2]; }
+  const n = unit(ax), a = (thigh * thigh - shin * shin + d * d) / (2 * d), h = Math.sqrt(Math.max(0, thigh * thigh - a * a));
+  // the bend direction comes from the incoming leg's own bend (always well bent), eased. Taking it from the sprung
+  // knee flipped it whenever that knee fell near the hip-ankle line (measured: the knee snaps were all this)
+  const flatN = (v) => { const q = sub(v, mul(n, dot(v, n))); return len(q) > 1e-6 ? unit(q) : null; };
+  const tAx = unit(sub(T[an], T[hp])), tk = sub(T[kn], T[hp]), tq = sub(tk, mul(tAx, dot(tk, tAx)));
+  const goal = (len(tq) > 0.01 && flatN(tq)) || flatN(sub(J[kn], J[hp])) || F.kp || [0, 0, 1];
+  const pole = F.kp ? (flatN(add(F.kp, mul(sub(goal, F.kp), 1 - Math.exp(-20 * dt)))) ?? goal) : goal;
+  F.kp = pole;
+  // the re-solve only goes as far as the pin moved the foot: a foot on its target keeps the sprung knee (which is
+  // smooth), since re-solving every frame amplified the clip's own knee motion near full extension
+  const off = dist(J[an], tgt), k = Math.max(0, Math.min(1, (off - 0.004) / 0.03)), wk = k * k * (3 - 2 * k);
+  J[kn] = add(mul(J[kn], 1 - wk), mul(add(add(J[hp], mul(n, a)), mul(pole, h)), wk));
+}
 function seed(p) {
   return { idle: 0, time: 0, last: p, x: Object.fromEntries(Object.entries(p.joints).map(([k, v]) => [k, [...v]])), v: Object.fromEntries(Object.keys(p.joints).map((k) => [k, [0, 0, 0]])) };
 }
 // Two-bone IK. The hand is clamped to the arm's reach, and the elbow sits on the circle allowed by the bone lengths.
 // Which way it bends (the pole) is its own eased state: it turns toward the target pose's bend at FLOW.pole, so an
 // elbow that the sim swings to the other side rolls round instead of flipping in one frame.
-function ik(J, T, sh, shK, elK, hdK, poles, side, k, bl) {
+function ik(J, T, sh, shK, elK, hdK, poles, side, dt, bl) {
   const u = bl(shK, elK), f = bl(elK, hdK);
   let axis = sub(J[hdK], sh), d = len(axis);
   // soft reach: past 88% of the arm's length the reach eases into a 98.5% ceiling (tanh), so the arm settles into
@@ -137,7 +185,12 @@ function ik(J, T, sh, shK, elK, hdK, poles, side, k, bl) {
   else if (tPole) {
     // turning to the opposite side goes round through the side between, never through the arm's own line
     const goal = dot(pole, tPole) < -0.3 ? unit([n[1] * pole[2] - n[2] * pole[1], n[2] * pole[0] - n[0] * pole[2], n[0] * pole[1] - n[1] * pole[0]]) : tPole;
-    pole = flat(add(pole, mul(sub(goal, pole), k))) ?? pole;
+    // a critically damped spring on the bend direction, not a plain ease: an ease jumps in velocity every time the
+    // sim's bend changes side, and those jumps were the elbow flicks (elbow p95 accel 3x the hand's)
+    const v = poles[side + 'v'] ?? [0, 0, 0], w = FLOW.pole, e = Math.exp(-w * dt), x = [...pole];
+    for (let i = 0; i < 3; i++) { const d = x[i] - goal[i], q = (v[i] + w * d) * dt; x[i] = goal[i] + (d + q) * e; v[i] = (v[i] - w * q) * e; }
+    poles[side + 'v'] = v;
+    pole = flat(x) ?? pole;
   }
   poles[side] = pole;
   J[elK] = add(add(sh, mul(n, a)), mul(pole, h));

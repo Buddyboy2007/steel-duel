@@ -2,3 +2,9 @@ node_modules/
 replays/*.json
 !replays/.keep
 web/sfx/
+data/skills.json
+
+/data/characters.json
+
+/_site/
+/tools/render/.shoot*.mjs

@@ -3,15 +3,73 @@
 // where the colliders are. Ancestry sets the frame (pose.js scales height and breadth) and adds ears, tusks,
 // a beard, a snout or a tail. Inspiration only recolours cloth, helm and shield art.
 import * as THREE from 'three';
+const armorParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+const armorMode = armorParams?.get('armor');
+const modernArmor = armorMode === 'modern' || armorMode === 'workshop' ||
+  (!armorMode && typeof location !== 'undefined' && (armorParams?.get('auto') === '1' || location.pathname.endsWith('/creator.html')) && armorParams?.get('classic') !== '1');
 const BLOOD_STAIN = new THREE.Color('#4a0a07');
 import { makeHand, poseHand } from './hand.js';
+import { SPARK } from './dot.js';
 import { makeBodyRig, headG, bootG } from './body-mesh.js';
+import { makeHumanBody, HEAD_FIT, headScale } from './fighter-body.js';
 import { makeWorkshopArmor } from './workshop-armor.js';
 import { POTIONS } from '../src/sim/potions.js';
 import { WEAPONS, SHIELDS, ANCESTRIES, INSPIRATIONS } from '../src/sim/catalog.js';
 import { shieldTexture } from './arena.js';
 import { drawFlag } from '../src/sim/flags.js';
-import { empireFor } from '../src/sim/empires.js';
+import { empireForIdentity } from '../src/sim/empires.js';
+import { SOULS, HUMAN } from './look.js';
+import { applyPBR } from './pbr.js';
+import { Lash } from './lash.js';
+import { lashPath } from '../src/sim/pose.js';
+import { helmMesh, hasHelm, onHelms } from './helms.js';   // see armorMaterial
+import { GARB, dress } from './garb.js';   // ?garb=1: Blender-made tabards, robes, leathers over the body
+
+// Two fantasy alternatives, intentionally not historical reconstructions. Keep the same head-joint pivot,
+// material, and breakable group as the old helmet; outline only applies to these two gear styles.
+function compactHelmet(style, steel, lining, trim) {
+  const egypt=style==='khepresh', group=new THREE.Group();
+  group.name=egypt?'Egypt compact great helm':'Haudenosaunee swept helm';
+  const patch=(cols,rows,fn,skip,mat)=>{
+    const g=new THREE.BufferGeometry(), points=[], tri=[],uv=[];
+    for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){points.push(...fn(i/cols,j/rows));uv.push(i/cols,j/rows);}
+    for(let j=0;j<rows;j++)for(let i=0;i<cols;i++)if(!skip?.(i,j)){
+      const k=j*(cols+1)+i, l=k+cols+1;tri.push(k,k+1,l,l,k+1,l+1);
+    }
+    g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(tri);g.computeVertexNormals();
+    const m=new THREE.Mesh(g,mat);m.castShadow=true;m.receiveShadow=true;group.add(m);return m;
+  };
+  const N=64,M=30, angle=u=>(u-.5)*Math.PI*2;
+  const shell=(u,v,p=0)=>{
+    const a=angle(u), crown=Math.max(0,(v-.79)/.21), fit=.009*Math.exp(-Math.pow((v-.49)/.25,2));
+    const rx=(.126-.006*v+fit)*(1-.94*crown*crown)+p;
+    const rz=(.137-.003*v+fit)*(1-.94*crown*crown)+p;
+    const rear=Math.max(0,-Math.cos(a)), front=Math.max(0,Math.cos(a));
+    const yy= -.143+v*.304+(egypt?0:.020*rear*(1-v));
+    const fold=egypt?.012*front**18*(1-crown):.005*front**12*(1-crown);
+    return [rx*Math.sin(a),yy,rz*Math.cos(a)+fold];
+  };
+  patch(N,M,shell,(i,j)=>{const a=angle((i+.5)/N),v=(j+.5)/M;
+    return (.52<v&&v<.60&&.09<Math.abs(a)&&Math.abs(a)<.75)
+     || (egypt&&.25<v&&v<.37&&.22<Math.abs(a)&&Math.abs(a)<.62&&(i%3===0));
+  },steel);
+  // Dark backing is inset so the visor reads as a slit instead of a painted eye.
+  const liner=new THREE.MeshBasicMaterial({color:'#171311',side:THREE.DoubleSide,toneMapped:false});
+  const padding=new THREE.Mesh(new THREE.CylinderGeometry(.138,.128,.18,48,1,true),liner);
+  padding.scale.x=.92;padding.position.y=-.022;group.add(padding);
+  if(egypt){
+    for(const row of [.11,.73]) patch(N,3,(u,v)=>shell(u,row+v*.052,.003),null,trim);
+    patch(8,15,(u,v)=>shell(.488+.024*u,.11+.66*v,.004),null,trim);
+  }else{
+    // Shoehorn brim: slight front/back sweep, tapered edges, narrow ridge instead of the bulbous spikes.
+    const brim=(u,v,h=0)=>{const a=angle(u),tip=Math.abs(Math.cos(a))**5;
+      return [(.116+v*.049)*Math.sin(a), .069+(tip*.055-.020)*v+h, (.126+v*(.041+.033*tip))*Math.cos(a)];};
+    patch(N,5,brim,null,steel);
+    patch(N,2,(u,v)=>brim(u,.93+.07*v,.002),null,trim);
+    patch(10,26,(u,v)=>{const a=.22+v*(Math.PI-.44);return [(.5-u)*.016,.104+.069*Math.sin(a)+(1-Math.abs(2*u-1))*.022,Math.cos(a)*.120];},null,steel);
+  }
+  return group;
+}
 
 export const TEAM = { red: '#c4402f', blue: '#3f7fc0' };
 export const MATERIAL_LOOK = {
@@ -31,7 +89,7 @@ export const MATERIAL_LOOK = {
 };
 
 const Y = new THREE.Vector3(0, 1, 0);
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _lv = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _f = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
 // enchantment looks: weapon glow, its motes, and the status tint a struck fighter carries
 const ELEMENT_LOOK = {
   fire:  { glow: '#ff5a10', mote: '#ffb347', size: 0.035, base: 0.55, pulse: 0.5, rate: 11, rise: true },
@@ -42,11 +100,11 @@ const ELEMENT_LOOK = {
   acid:  { glow: '#d8f040', mote: '#f4ff9a', size: 0.026, base: 0.6, pulse: 0.4, rate: 5, rise: false },
   vine:  { glow: '#4fae3a', mote: '#9be070', size: 0.024, base: 0.4, pulse: 0.25, rate: 2.5, rise: true },
   // netherite's forced enchant: a black-violet fire with pale motes
-  darkflame: { glow: '#9b3dff', mote: '#e6c8ff', size: 0.04, base: 0.85, pulse: 0.55, rate: 9, rise: true },
+  // (it was '#9b3dff' at up to 1.4x over every metal part: under bloom a halberd head became a solid magenta blob)
+  darkflame: { glow: '#5b24a8', mote: '#d8bff5', size: 0.034, base: 0.32, pulse: 0.28, rate: 9, rise: true, rune: 0.9 },
 };
 const STATUS_BURN = new THREE.Color('#ff5a10'), STATUS_CHILL = new THREE.Color('#6fc8ff'), STATUS_POISON = new THREE.Color('#7fc832'), STATUS_SHOCK = new THREE.Color('#b8a8ff');
 const cyl = new THREE.CylinderGeometry(1, 1, 1, 12), taper = new THREE.CylinderGeometry(1, 0.78, 1, 12), sph = new THREE.SphereGeometry(1, 16, 12), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 10);
-const torusG = new THREE.TorusGeometry(0.62, 0.07, 6, 18, Math.PI);   // a half ring: the raised rim along a pauldron
 // Shaped body parts: unit-height lathes (y -0.5..0.5, widest radius normalised to 1) so the pose's
 // place()/scale calls work exactly as they did for the tapers, but with muscle, waist and joint shapes
 // and closed ends. A profile is r(t) with t the height along the part.
@@ -79,6 +137,7 @@ const thighG = limbForm((t) => .66 + .27 * (t + .5) + bump(t,-.1,.30,.20), .19);
 const calfG = limbForm((t) => .50 + .23 * (t + .5) + bump(t,-.12,.22,.29), .31);
 const greaveG = lathe((t) => calfR(t) + bump(t, -0.45, 0.06, 0.04));
 function calfR(t) { return 0.6 + 0.12 * (t + 0.5) + bump(t, 0.12, 0.2, 0.3); }
+const classicPlateG = lathe(plateR), classicCuisseG = lathe((t) => 0.66 + 0.34 * (t + 0.5) + bump(t, 0.2, 0.3, 0.12));
 const torsoG = lathe(torsoR), plateG = (() => {
   const g=lathe(plateR,34,36), a=g.getAttribute('position');
   for(let i=0;i<a.count;i++){
@@ -237,8 +296,16 @@ export class FighterView {
     weather(this.mats.steel, true);
     // a tattered cloak in the fighter's colour, darkened and dusty
     this.mats.cloak = weather(mat(new THREE.Color(team).lerp(new THREE.Color('#1c1510'), 0.45), { rough: 0.97, side: THREE.DoubleSide }));
+    if (SOULS) {   // scanned relief under the grime: weave in the cloth, grain in the hide, wear on the wood and steel
+      for (const k of ['cloth', 'cloak']) applyPBR(this.mats[k], 'hessian_230', { repeat: [3, 3], map: false, normal: 1.2, ao: 0.6 });
+      applyPBR(this.mats.trim, 'rough_linen', { repeat: [3, 3], map: false, normal: 1, ao: 0.5 });
+      applyPBR(this.mats.trouser, 'rough_linen', { repeat: [2, 4], map: false, normal: 0.9, ao: 0.5 });
+      for (const k of ['boot', 'grip']) applyPBR(this.mats[k], 'brown_leather', { repeat: [2, 2], map: false, normal: 1.2, ao: 0.6 });
+      applyPBR(this.mats.wood, 'bark_brown_02', { repeat: [1, 3], map: false, normal: 0.6, ao: 0.4 });
+      applyPBR(this.mats.steel, 'metal_plate', { repeat: [1, 2], map: false, normal: 0.5, rough: 0.55, ao: 0 });
+    }
     this.armorMats = {};
-    for (const [slot, m] of Object.entries(loadout.armor ?? {})) if (m) this.armorMats[slot] = this.armorMaterial(m);
+    for (const [slot, m] of Object.entries(loadout.armor ?? {})) if (m) this.armorMats[slot] = modernArmor ? this.armorMaterial(m) : this.classicArmorMaterial(m);
     this.flashT = 0; this.flashColor = new THREE.Color(); this.cond = {}; this.pulse = 0;
 
     const add = (geo, m, name) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = false; if (name) this[name] = o; this.g.add(o); return o; };
@@ -246,7 +313,7 @@ export class FighterView {
     // bare-chested: the torso is skin with muscle relief; armour, when worn, goes over it
     add(bareTorsoG, this.mats.bellySkin, 'waist'); add(bareTorsoG, this.mats.chestSkin, 'chest'); add(cyl, this.mats.skin, 'neck'); add(headG, this.mats.skin, 'head');
     // the belt is a sash in the colours of the historic empire tied to the AI's flag (cosmetic only)
-    const emp = identity ? empireFor(identity.flag) : null;
+    const emp = empireForIdentity(identity);
     add(beltG, emp ? sashMaterial(emp.sash) : this.mats.trim, 'belt');   // a sash wrapped round the waist, not a box
     add(box, this.mats.cloth, 'flapF'); add(box, this.mats.cloth, 'flapB');   // a cloth hanging fore and aft from the sash
     const wrapMat = ['unarmed','knuckles'].includes(loadout.weapon)
@@ -256,17 +323,25 @@ export class FighterView {
       add(upperArmG, this.mats.skin, `uarm${s}`); add(foreArmG, this.mats.skin, `farm${s}`); this[`hand${s}`] = makeHand(s === 'R' ? 1 : -1, this.mats.skin, wrapMat); this.g.add(this[`hand${s}`]); add(sph, this.mats.skin, `shoulder${s}`);
       add(thighG, this.mats.trouser, `thigh${s}`); add(calfG, this.mats.trouser, `shin${s}`); add(bootG, this.mats.boot, `foot${s}`); add(sph, this.mats.trouser, `knee${s}`);
     }
-    if (typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== 'classic') {
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('body') === 'mesh') {   // opt-in: the smooth body mesh hid the armour and looked squat (user), so the armoured classic body is the default
       this.bodyRig = makeBodyRig(this.mats.skin,this.mats.trouser);
       this.g.add(this.bodyRig.group);
       this.classicBody = [this.waist,this.chest,this.neck,...['L','R'].flatMap(s=>['uarm','farm','shoulder','thigh','shin','knee'].map(k=>this[k+s]))];
     }
+    // the sculpted human body (opt-in while it is tuned): one skinned mesh driven by the drawn joints; it replaces
+    // the capsule torso, limbs, head and boots, and the fists, hair, helm and armour stay as they are
+    if (HUMAN) {
+      this.human = makeHumanBody({ skin: this.mats.skin, hose: this.mats.trouser, boot: this.mats.boot });
+      this.g.add(this.human.group);
+      this.humanHides = [this.waist, this.chest, this.neck, this.head, ...['L', 'R'].flatMap((s) => ['uarm', 'farm', 'shoulder', 'thigh', 'shin', 'knee', 'foot'].map((k) => this[k + s]))];
+      if (modernArmor && GARB) dress(this.human, loadout, { team, trim: ins.palette[1] }).then((r) => { this.garb = r; }, (e) => console.warn('garb:', e));
+    }
     // no chest tabard: the flat plane stuck out of the torso, so the team colour and flag live on the sash and name tag
     // hair/cap when the head is bare
     this.hair = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), this.mats.hair); this.hair.castShadow = true; this.g.add(this.hair);
-    this.buildHair(anc, `${name ?? side}|${loadout.weapon}|${loadout.ancestry}|${loadout.inspiration}`);
-    this.buildFace(anc); this.buildArmor(loadout, ins);
-    if (typeof location === 'undefined' || new URLSearchParams(location.search).get('armor') !== 'classic') {
+    this.buildHair(anc, `${name ?? side}|${loadout.weapon}|${loadout.ancestry}|${loadout.inspiration}`, identity?.hair);
+    this.buildFace(anc); (modernArmor ? this.buildArmor : this.buildClassicArmor).call(this, loadout, ins);
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('armor') === 'workshop') {   // opt-in, see body=mesh
       this.workshopArmor = makeWorkshopArmor(this,{trim:weather(shiny('#ad7639',{metal:.72,rough:.25,clearcoat:.46}),true),cloth:this.mats.trim,hide:this.mats.boot});
     }
     this.buildWeapon(WEAPONS[loadout.weapon], loadout.blade ?? 'steel', loadout.element ?? 'none');
@@ -276,6 +351,19 @@ export class FighterView {
     this.label = labelSprite(name, lab, team, identity?.flag); this.g.add(this.label);
     this.world = new THREE.Group(); // parent for tail etc. in world space
     this.g.matrixAutoUpdate = true;
+  }
+
+  classicArmorMaterial(id) {
+    const L = MATERIAL_LOOK[id] ?? MATERIAL_LOOK.iron;
+    const metal = L.metal >= .45;
+    const color = new THREE.Color(L.color);
+    const rough = metal ? Math.max(.13, L.rough * .47) : L.rough;
+    const m = metal ? shiny(color, { metal: Math.max(.72, L.metal), rough, clearcoat: .93, emissive: L.emissive })
+      : mat(color, { metal: L.metal, rough, emissive: L.emissive });
+    m.userData = { base: color.clone(), metal: m.metalness, rough };
+    if (metal) { m.clearcoatRoughness = .09; m.envMapIntensity = 1.32; }
+    else { weather(m, false); if (id === 'leather') m.bumpScale *= .36; }
+    return m;
   }
 
   armorMaterial(id) {
@@ -288,17 +376,32 @@ export class FighterView {
     weather(m, id !== 'leather');
     if ('clearcoatRoughness' in m) m.clearcoatRoughness = .23;
     m.userData = { base: color.clone(), metal: L.metal, rough: id==='leather' ? m.roughness : Math.min(.50,Math.max(.24,L.rough)+.08) };
+    if (SOULS) {
+      // look=souls: worn, matte, dark plate. The paint-like colours drain toward a cold steel grey, the lacquer goes
+      // and the surface is satin, so the light breaks up across dents instead of sliding off a clear coat.
+      // Metalness is capped: under a dim overcast sky full metal reflects mostly grey cloud and reads as a black cut-out.
+      color.lerp(new THREE.Color(id === 'leather' ? '#3a3028' : '#7a7c80'), id === 'leather' ? 0.35 : 0.62).multiplyScalar(id === 'leather' ? 0.85 : 1.0);
+      m.color.copy(color); m.userData.base = color.clone();
+      if (id !== 'leather') { m.metalness = Math.min(m.metalness, 0.55); m.userData.metal = m.metalness; }
+      if ('clearcoat' in m) m.clearcoat = 0.04;
+      m.userData.rough = id === 'leather' ? Math.max(0.85, m.roughness) : 0.56;
+      m.roughness = m.userData.rough;
+      // scanned wear: hammered plate (or pitted iron/bronze) and grained hide, relief only so the colour and grime stay;
+      // the scan's roughness map breaks the satin into polished high points and dull hollows
+      const scan = id === 'leather' ? 'fabric_leather_02' : ['iron', 'bronze', 'netherite'].includes(id) ? 'rusty_metal_02' : 'metal_plate';
+      applyPBR(m, scan, { repeat: [2, 2], map: false, normal: id === 'leather' ? 1.3 : 0.8, rough: id === 'leather' ? 1 : 0.75, ao: 0.5 });
+      m.userData.rough = m.roughness;
+    }
     return m;
   }
 
   // Hair and facial hair, chosen deterministically per fighter. Each part is [geometry, [x,y,z] in head space,
   // [sx,sy,sz], [rx,ry,rz] euler]; hair parts show only on a bare head, facial hair unless a closed helm covers the face.
-  buildHair(anc, seed) {
+  buildHair(anc, seed, selected) {
     let h = 2166136261; for (const ch of seed) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
     const pick = (arr, shift) => arr[(h >>> shift) % arr.length];
     const L = anc.look;
-    this.hairStyle = anc.id === 'orc' ? pick(['mohawk', 'short', 'bald'], 2) : pick(['short', 'long', 'topknot', 'mohawk', 'long', 'shaggy'], 2);
-    this.faceHairStyle = L.beard ? 'none' : anc.id === 'orc' ? pick(['none', 'goatee', 'none'], 9) : pick(['none', 'mustache', 'goatee', 'full', 'braided', 'none', 'mustache'], 9);
+    this.hairStyle = ({ none: 'bald', short: 'short', long: 'long', braid: 'topknot' })[selected] ?? (anc.id === 'orc' ? pick(['mohawk', 'short', 'bald'], 2) : pick(['short', 'long', 'topknot', 'mohawk', 'long', 'shaggy'], 2));
     const part = (geo, mat, pos, sc, rot = [0, 0, 0]) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; this.g.add(m); return { m, pos, sc, rot }; };
     const H = this.mats.hair, parts = [];
     switch (this.hairStyle) {
@@ -309,28 +412,21 @@ export class FighterView {
       default: break;
     }
     this.hairParts = parts;
-    const F = this.mats.hair, fp = [];
-    switch (this.faceHairStyle) {
-      case 'mustache': fp.push(part(sph, F, [-0.03, -0.045, 0.108], [0.04, 0.012, 0.02], [0, 0, 0.25]), part(sph, F, [0.03, -0.045, 0.108], [0.04, 0.012, 0.02], [0, 0, -0.25])); break;
-      case 'goatee': fp.push(part(sph, F, [-0.03, -0.045, 0.108], [0.035, 0.011, 0.02], [0, 0, 0.25]), part(sph, F, [0.03, -0.045, 0.108], [0.035, 0.011, 0.02], [0, 0, -0.25]), part(cone, F, [0, -0.13, 0.08], [0.03, 0.1, 0.03], [Math.PI, 0, 0])); break;
-      case 'full': fp.push(part(sph, F, [0, -0.085, 0.085], [0.085, 0.07, 0.05]), part(sph, F, [-0.098, -0.05, 0.02], [0.022, 0.06, 0.055]), part(sph, F, [0.098, -0.05, 0.02], [0.022, 0.06, 0.055]), part(sph, F, [0, -0.045, 0.112], [0.06, 0.012, 0.02])); break;
-      case 'braided': fp.push(part(sph, F, [-0.03, -0.045, 0.108], [0.035, 0.011, 0.02], [0, 0, 0.25]), part(sph, F, [0.03, -0.045, 0.108], [0.035, 0.011, 0.02], [0, 0, -0.25]), part(cone, F, [0, -0.2, 0.06], [0.025, 0.2, 0.025], [Math.PI, 0, 0]), part(sph, this.mats.steel, [0, -0.3, 0.06], [0.014, 0.014, 0.014])); break;
-      default: break;
-    }
-    this.faceHairParts = fp;
+    this.faceHairParts = [];
+    this.markParts = [];
   }
 
   buildFace(anc) {
     const L = anc.look, add = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; this.g.add(o); return o; };
     this.ears = L.ears === 'none' ? [] : [add(L.ears === 'round' ? sph : cone, this.mats.skin), add(L.ears === 'round' ? sph : cone, this.mats.skin)];
-    this.tusks = L.tusks ? [add(cone, this.mats.bone), add(cone, this.mats.bone)] : [];
-    this.beard = L.beard ? add(cone, this.mats.hair) : null;
-    this.snout = L.snout ? add(box, this.mats.skin) : null;
+    this.tusks = [];
+    this.beard = null;
+    this.snout = null;
     this.tail = L.tail ? Array.from({ length: 7 }, () => add(taper, this.mats.skin)) : [];
     this.crest = L.snout ? add(box, mat(new THREE.Color(L.skin).multiplyScalar(0.7))) : null;
   }
 
-  buildArmor(loadout, ins) {
+  buildClassicArmor(loadout, ins) {
     const A = this.armorMats, add = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; this.g.add(o); return o; };
     this.armor = { head: [], torso: [], legs: [] };
     this.helm = null;
@@ -385,20 +481,18 @@ export class FighterView {
           breaths(1, 4, 3, -0.03); breaths(-1, 4, 3, -0.03);
           break;
         }
-        case 'nasal': {   // bascinet: a pointed skull with a snouted 'houndskull' visor, mail at the neck
+        case 'nasal': {   // Smooth enclosed visor, with no protruding nose.
           closed = true;
-          parts.push(shell(ogive(1.14, 0.22), 0.0, 0.22)); jaw(0.02);
-          const sn = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.13, 16, 1, true), m); sn.material.side = THREE.DoubleSide; sn.rotation.x = Math.PI / 2; sn.scale.set(HX, 1, 0.8); sn.position.set(0, -0.015, 0.165); parts.push(sn);
-          for (const sx of [-1, 1]) { const e = box(0.05, 0.012, 0.03, sx * 0.04, 0.03, 0.15, dark); e.rotation.y = -sx * 0.4; parts.push(e); }
-          for (let k = 0; k < 8; k++) { const a = (k % 4 - 1.5) * 0.35, d = box(0.008, 0.008, 0.008, Math.sin(a) * 0.05, -0.04 - Math.floor(k / 4) * 0.022, 0.16 + Math.cos(a) * 0.02, dark); parts.push(d); }
+          parts.push(shell(ogive(1.14, 0.22), 0.0, 0.22)); jaw(0.045);
+          slit(0.018, 0.145, 0.012); breaths(1, 2, 3, -0.045); breaths(-1, 2, 3, -0.045);
           parts.push(aventail());
           break;
         }
-        case 'spectacle': {
+        case 'spectacle': {   // Viking shell and mail, with a single visor slit.
           parts.push(shell(skull(1.12), 0.03, HY * 1.12));
-          closed = true; jaw(0.0);
-          for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 14), m); e.position.set(sx * 0.044, 0.018, JAW + 0.006); parts.push(e); const h = box(0.044, 0.02, 0.008, sx * 0.044, 0.018, JAW + 0.004, dark); parts.push(h); }
-          parts.push(box(0.016, 0.07, 0.012, 0, -0.005, JAW + 0.006)); vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
+          closed = true; jaw(0.045);
+          slit(0.018, 0.16, 0.013); vents(1, 3, -0.06); vents(-1, 3, -0.06);
+          parts.push(aventail());
           break;
         }
         case 'galea': {
@@ -416,11 +510,8 @@ export class FighterView {
           parts.push(crest(0.17, '#8c2b1f'));
           break;
         }
-        case 'khepresh': {   // the tall rounded crown, swept back
-          parts.push(shell(skull(1.12), 0.035, HY * 1.12));
-          const b = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), m); b.scale.set(0.12, 0.13, 0.15); b.position.set(0, 0.105, -0.04); parts.push(b);
-          closed = true; jaw(0.03); slit(0.018, 0.17, 0.018); breaths(1, 2, 3, -0.05); breaths(-1, 2, 3, -0.05);
-          for (let k = 0; k < 14; k++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 4), mat('#d9b44a', { metal: 0.8, rough: 0.3 })); const a = (k / 14) * Math.PI * 2; d.position.set(Math.sin(a) * 0.1, 0.14 + Math.cos(a * 2) * 0.05, -0.045 + Math.cos(a) * 0.12); parts.push(d); }
+        case 'khepresh': {
+          closed = true; parts.push(compactHelmet('khepresh', m, dark, brass));
           break;
         }
         case 'chichak': {
@@ -428,7 +519,7 @@ export class FighterView {
           const sp = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.11, 8), m); sp.position.y = 0.25; parts.push(sp);
           const peak = box(0.15, 0.008, 0.06, 0, 0.035, front(0.035) + 0.02); peak.rotation.x = 0.2; parts.push(peak);
           closed = true; jaw(0.0); slit(0.02, 0.15, 0.018);
-          parts.push(box(0.016, 0.09, 0.01, 0, -0.005, JAW + 0.02)); vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
+          vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
           break;
         }
         case 'shishak': { closed = true; parts.push(shell(ogive(1.12, 0.3), 0.0, 0.3)); jaw(0.0); slit(0.02, 0.16, 0.018); breaths(1, 3, 2, -0.04); breaths(-1, 3, 2, -0.04); parts.push(aventail()); break; }
@@ -441,9 +532,8 @@ export class FighterView {
           }
           break;
         }
-        case 'roach': {   // close leather cap with a short bristle crest front to back
-          closed = true; parts.push(shell(skull(1.12), 0.0, HY * 1.12)); jaw(0.0); slit(0.02, 0.17, 0.018); breaths(1, 3, 3, -0.045);
-          for (let k = 0; k < 9; k++) { const a = -0.9 + k * 0.225, b = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.08, 5), mat(k % 2 ? '#8c3a22' : '#2a1d14', { rough: 0.95 })); b.position.set(0, Math.cos(a) * 0.15, Math.sin(a) * 0.15); b.rotation.x = a; parts.push(b); }
+        case 'roach': {
+          closed = true; parts.push(compactHelmet('roach', m, dark, brass));
           break;
         }
         default: {   // 'round': a close helm (armet): round skull with a raised comb, a visor with an eye slit
@@ -457,7 +547,7 @@ export class FighterView {
       }
       // closed helms hide whatever of the face would poke through them; any helm hides a head crest
       // (remembered, so a broken helm gives the face back)
-      this.helmHides = closed ? [...this.ears.filter(() => this.anc.look.ears === 'long'), this.snout, ...this.tusks].filter(Boolean) : [];
+      this.helmHides = closed ? [...this.ears.filter(() => this.anc.look.ears === 'long' || ['khepresh','roach'].includes(shape)), this.snout, ...this.tusks].filter(Boolean) : [];
       if (this.crest) this.helmHides.push(this.crest);
       for (const o of this.helmHides) o.visible = false;
       this.helmClosed = closed;
@@ -465,11 +555,167 @@ export class FighterView {
       this.helm = grp; this.g.add(grp); this.armor.head.push(grp);
     }
     if (A.torso) {
+      this.cuirass = add(classicPlateG, A.torso); this.armor.torso.push(this.cuirass);
+      this.pauldron = [add(sph, A.torso), add(sph, A.torso)]; this.armor.torso.push(...this.pauldron);
+      // layered shoulders: keep the solid plates, not the detached-looking rings
+      this.lame = [add(sph, A.torso), add(sph, A.torso)];
+      this.armor.torso.push(...this.lame);
+      // a ragged cloak hanging from the shoulders: strips of uneven length, so the hem is torn
+      this.cloak = Array.from({ length: 6 }, (_, i) => ({ m: add(box, this.mats.cloak), len: 0.5 + ((i * 7919) % 11) / 11 * 0.28, ph: i * 1.7 }));
+    }
+    if (A.legs) {
+      this.cuisse = [add(classicCuisseG, A.legs), add(classicCuisseG, A.legs)]; this.greave = [add(greaveG, A.legs), add(greaveG, A.legs)]; this.cop = [add(sph, A.legs), add(sph, A.legs)];
+      this.armor.legs.push(...this.cuisse, ...this.greave, ...this.cop);
+    }
+  }
+
+  buildArmor(loadout, ins) {
+    const A = this.armorMats, add = (geo, m) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; this.g.add(o); return o; };
+    this.armor = { head: [], torso: [], legs: [] };
+    this.helm = null;
+    if (A.head) {
+      const grp = new THREE.Group(); const m = A.head, shape = ins.helm;
+      // Every shell is a lathe whose profile stays outside the head ellipsoid (0.108 x 0.125 x 0.12) at every
+      // height, so no helmet can be clipped through by the head it sits on. x is narrowed to the head's width.
+      m.side = THREE.DoubleSide;
+      const HX = 0.108 / 0.12, HZ = 0.12, HY = 0.125;
+      const headR = (y) => HZ * Math.sqrt(Math.max(0, 1 - (y / HY) ** 2));
+      const skull = (k) => (y) => HZ * k * Math.sqrt(Math.max(0, 1 - (y / (HY * k)) ** 2));
+      const shell = (rf, y0, y1, mm = m, n = 18) => {
+        const pts = [];
+        for (let i = 0; i <= n; i++) { const y = y0 + (y1 - y0) * (i / n); pts.push(new THREE.Vector2(Math.max(rf(y), headR(y) * 1.1, 0.0005), y)); }
+        pts.push(new THREE.Vector2(0.0005, y1));
+        const g = new THREE.LatheGeometry(pts, 24); g.scale(HX, 1, 1); return new THREE.Mesh(g, mm);
+      };
+      const ogive = (k, tip) => (y) => Math.max(skull(k)(y), y > 0 ? HZ * k * (1 - y / tip) * 1.02 : 0);
+      const dark = this.mats.dark, box = (w, h, d, x, y, z, mm = m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mm); b.position.set(x, y, z); return b; };
+      const front = (y, k = 1.12) => Math.max(skull(k)(y), headR(y) * 1.1) + 0.004;   // z of the shell's face at height y
+      const aventail = () => {   // mail hanging from the rim round the back and sides, open at the face
+        const a = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.15, 0.15, 20, 1, true, 0.95, Math.PI * 2 - 1.9), this.mats.mail ?? mat('#55595e', { metal: 0.7, rough: 0.6 }));
+        a.material.side = THREE.DoubleSide; a.scale.x = HX * 1.05; a.position.y = -0.045; return a;
+      };
+      const crest = (r, col, arc = Math.PI * 0.92, w = 0.55) => { const c = new THREE.Mesh(new THREE.TorusGeometry(r, 0.022, 6, 20, arc), mat(col, { rough: 0.95 })); c.rotation.y = Math.PI / 2; c.scale.z = w; return c; };
+      const parts = [];
+      let closed = false;
+      // Full-coverage pieces, so every helm wraps the whole head down to the chin (great helms, close helms,
+      // bascinets), not a cap perched on top. The jaw shell closes the face below the brow; the visor bits sit on it.
+      const JAW = 0.138;
+      const jaw = (top = 0.045, r = JAW, mm = m) => parts.push(shell((y) => r * (0.9 + 0.1 * Math.min(1, (y + 0.17) / 0.08)), -0.17, top, mm));
+      const slit = (y = 0.018, w = 0.16, h = 0.016, z = JAW + 0.003) => parts.push(box(w * HX, h, 0.01, 0, y, z, dark));
+      const breaths = (sx = 1, rows = 3, cols = 3, y0 = -0.035) => {   // a cluster of breathing holes on one cheek
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const a = sx * (0.22 + c * 0.17), y = y0 - r * 0.024;
+          const hole = box(0.008, 0.012, 0.01, Math.sin(a) * JAW * HX, y, Math.cos(a) * JAW + 0.002, dark); hole.rotation.y = a; parts.push(hole);
+        }
+      };
+      const vents = (sx = 1, n = 4, y0 = -0.03) => {   // vertical breath slots, like a close helm's visor
+        for (let k = 0; k < n; k++) { const a = sx * (0.18 + k * 0.13), v2 = box(0.007, 0.04, 0.01, Math.sin(a) * JAW * HX, y0, Math.cos(a) * JAW + 0.002, dark); v2.rotation.y = a; parts.push(v2); }
+      };
+      const comb = (h = 0.03, mm = m) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.008, 24, 1, false, -Math.PI * 0.55, Math.PI * 1.1), mm); c.rotation.z = Math.PI / 2; c.scale.set(1, 1, 1); c.position.y = h - 0.15 + 0.13; parts.push(c); };
+      const rivets = (y, n = 12, r = JAW + 0.004, mm = this.mats.trim ?? m) => { for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2, d = new THREE.Mesh(new THREE.SphereGeometry(0.006, 5, 4), mm); d.position.set(Math.sin(a) * r * HX, y, Math.cos(a) * r); parts.push(d); } };
+      const brass = mat('#c9a03a', { metal: 0.85, rough: 0.3 });
+      const modeledStyle = shape === 'pot' ? shape : null;
+      const modeledHelm = modeledStyle && hasHelm(modeledStyle)
+        ? helmMesh(modeledStyle, { metal: m, inner: dark, trim: this.mats.trim }) : null;
+      if (modeledHelm) {
+        closed = true; parts.push(modeledHelm);
+      } else switch (shape) {
+        case 'pot': {   // great helm: a flat-topped drum from crown to chin, eye slits and breaths
+          closed = true;
+          parts.push(shell((y) => (y < 0.09 ? 0.137 : 0.137 * Math.sqrt(Math.max(0, 1 - ((y - 0.09) / 0.055) ** 2))), -0.155, 0.145));
+          for (const sy of [1, -1]) parts.push(box(0.085, 0.014, 0.012, sy * 0.05 * HX, 0.022, 0.134, dark));
+          parts.push(box(0.024, 0.27, 0.012, 0, -0.01, 0.14, brass)); parts.push(box(0.2 * HX, 0.022, 0.012, 0, 0.05, 0.139, brass));   // the cross
+          for (const y of [0.09, -0.15]) { const band = new THREE.Mesh(new THREE.TorusGeometry(0.139, 0.007, 6, 28), brass); band.rotation.x = Math.PI / 2; band.scale.x = HX; band.position.y = y; parts.push(band); }
+          breaths(1, 4, 3, -0.03); breaths(-1, 4, 3, -0.03);
+          break;
+        }
+        case 'nasal': {   // Smooth enclosed visor, with no protruding nose.
+          closed = true;
+          parts.push(shell(ogive(1.14, 0.22), 0.0, 0.22)); jaw(0.045);
+          slit(0.018, 0.145, 0.012); breaths(1, 2, 3, -0.045); breaths(-1, 2, 3, -0.045);
+          parts.push(aventail());
+          break;
+        }
+        case 'spectacle': {   // Viking shell and mail, with a single visor slit.
+          parts.push(shell(skull(1.12), 0.03, HY * 1.12));
+          closed = true; jaw(0.045);
+          slit(0.018, 0.16, 0.013); vents(1, 3, -0.06); vents(-1, 3, -0.06);
+          parts.push(aventail());
+          break;
+        }
+        case 'galea': {
+          parts.push(shell(skull(1.12), 0.03, HY * 1.12));
+          closed = true; jaw(0.0); slit(0.02, 0.17, 0.02); parts.push(box(0.012, 0.1, 0.01, 0, -0.06, JAW + 0.003, dark));   // a Y-shaped face opening
+          const nk = box(0.2, 0.012, 0.07, 0, -0.035, -0.135); nk.rotation.x = -0.45; parts.push(nk);
+          parts.push(box(0.2, 0.014, 0.02, 0, 0.045, JAW + 0.01));   // brow ridge
+          parts.push(crest(0.16, '#9b2020', Math.PI * 0.8));
+          break;
+        }
+        case 'corinthian': {   // covers the face down to the chin, with a T-shaped opening
+          closed = true;
+          parts.push(shell((y) => (y >= 0 ? skull(1.15)(y) : 0.138 * (1 - 0.3 * (y / 0.15) ** 2)), -0.15, HY * 1.15));
+          parts.push(box(0.11, 0.024, 0.014, 0, 0.018, 0.139, dark)); parts.push(box(0.026, 0.1, 0.014, 0, -0.045, 0.137, dark));
+          parts.push(crest(0.17, '#8c2b1f'));
+          break;
+        }
+        case 'khepresh': {
+          closed = true; parts.push(compactHelmet('khepresh', m, dark, brass));
+          break;
+        }
+        case 'chichak': {
+          parts.push(shell(ogive(1.12, 0.21), 0.03, 0.21));
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.11, 8), m); sp.position.y = 0.25; parts.push(sp);
+          const peak = box(0.15, 0.008, 0.06, 0, 0.035, front(0.035) + 0.02); peak.rotation.x = 0.2; parts.push(peak);
+          closed = true; jaw(0.0); slit(0.02, 0.15, 0.018);
+          vents(1, 3, -0.06); vents(-1, 3, -0.06); parts.push(aventail());
+          break;
+        }
+        case 'shishak': { closed = true; parts.push(shell(ogive(1.12, 0.3), 0.0, 0.3)); jaw(0.0); slit(0.02, 0.16, 0.018); breaths(1, 3, 2, -0.04); breaths(-1, 3, 2, -0.04); parts.push(aventail()); break; }
+        case 'feathered': {   // padded cap with a fan of feathers standing up behind
+          closed = true; parts.push(shell(skull(1.12), 0.0, HY * 1.12)); jaw(0.0); slit(0.02, 0.17, 0.02); vents(1, 3, -0.055); vents(-1, 3, -0.055);
+          const cols = ['#1b8a7a', '#d9472b', '#f0d36b'];
+          for (let k = -4; k <= 4; k++) {
+            const f = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.2, 6), mat(cols[(k + 4) % 3], { rough: 0.9 }));
+            f.scale.z = 0.35; f.position.set(Math.sin(k * 0.26) * 0.11, 0.05 + Math.cos(k * 0.26) * 0.11, -0.12); f.rotation.set(-0.35, 0, -k * 0.26); parts.push(f);
+          }
+          break;
+        }
+        case 'roach': {
+          closed = true; parts.push(compactHelmet('roach', m, dark, brass));
+          break;
+        }
+        default: {   // 'round': a close helm (armet): round skull with a raised comb, a visor with an eye slit
+          closed = true;
+          // the modelled armet (models/helms.glb) when it has loaded; the primitives below stand in until then
+          const modelled = () => helmMesh('round', { metal: m, inner: dark, trim: this.mats.trim });
+          if (hasHelm('round')) { parts.push(modelled()); break; }
+          onHelms(() => { const h = modelled(); if (!h) return; for (const c of [...grp.children]) grp.remove(c); h.traverse((o) => { o.castShadow = true; }); grp.add(h); });
+          parts.push(shell(skull(1.13), 0.0, HY * 1.13)); jaw(0.045);
+          const vz = new THREE.Mesh(new THREE.CylinderGeometry(JAW + 0.012, JAW + 0.012, 0.075, 24, 1, true, -1.25, 2.5), m); vz.material.side = THREE.DoubleSide; vz.scale.x = HX; vz.position.y = -0.03; parts.push(vz);   // the visor plate
+          slit(0.03, 0.17, 0.016, JAW + 0.006); vents(1, 4, -0.03); vents(-1, 2, -0.03);
+          const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.143, 0.009, 6, 24, Math.PI), m); ridge.rotation.y = Math.PI / 2; ridge.scale.set(1, 1, 1); parts.push(ridge);   // the comb, front to back
+          rivets(-0.12, 14);
+        }
+      }
+      // closed helms hide whatever of the face would poke through them; any helm hides a head crest
+      // (remembered, so a broken helm gives the face back)
+      this.helmHides = closed ? [...this.ears.filter(() => this.anc.look.ears === 'long' || ['khepresh','roach'].includes(shape)), this.snout, ...this.tusks].filter(Boolean) : [];
+      if (this.crest) this.helmHides.push(this.crest);
+      for (const o of this.helmHides) o.visible = false;
+      this.helmClosed = closed;
+      for (const p of parts) { p.castShadow = true; grp.add(p); }
+      this.helm = grp; this.g.add(grp); this.armor.head.push(grp);
+      if (modeledStyle && !modeledHelm) onHelms(() => {
+        const model = helmMesh(modeledStyle, { metal: m, inner: dark, trim: this.mats.trim });
+        if (model) { grp.clear(); grp.add(model); }   // keep the same breakable armour group and its visibility
+      });
+    }
+    if (A.torso) {
       this.cuirass = add(plateG, A.torso); this.armor.torso.push(this.cuirass);
       this.pauldron = [add(sph, A.torso), add(sph, A.torso)]; this.armor.torso.push(...this.pauldron);
-      // layered shoulders: a second lame under each pauldron, a raised rim and a gorget at the throat
-      this.lame = [add(sph, A.torso), add(sph, A.torso)]; this.rim = [add(torusG, A.torso), add(torusG, A.torso)]; this.gorget = add(cyl, A.torso);
-      this.armor.torso.push(...this.lame, ...this.rim, this.gorget);
+      // layered shoulders: keep the solid plates, not the detached-looking rings
+      this.lame = [add(sph, A.torso), add(sph, A.torso)];
+      this.armor.torso.push(...this.lame);
       // a ragged cloak hanging from the shoulders: strips of uneven length, so the hem is torn
       this.cloak = Array.from({ length: 6 }, (_, i) => ({ m: add(box, this.mats.cloak), len: 0.5 + ((i * 7919) % 11) / 11 * 0.28, ph: i * 1.7 }));
     }
@@ -499,8 +745,8 @@ export class FighterView {
     const haft = (y0, y1, r = 0.017, m = M.wood) => mk(cyl, m, [0, (y0 + y1) / 2, 0], [r * 1.3, y1 - y0, r * 1.3]);
     // ornate trim for the chunky weapons: a glowing set stone and a hot line along an edge, in the enchant's colour
     // (or a banked ember when the weapon has none)
-    const runeCol = EL ? EL.glow : '#ff7a2a';
-    const glowM = this.runeMat ??= new THREE.MeshStandardMaterial({ color: '#1a1410', emissive: new THREE.Color(runeCol), emissiveIntensity: 1.6, roughness: 0.4 });
+    const runeCol = EL ? EL.glow : '#000000';
+    const glowM = this.runeMat ??= new THREE.MeshStandardMaterial({ color: '#55483a', emissive: new THREE.Color(runeCol), emissiveIntensity: EL ? (EL.rune ?? 0.8) : 0, roughness: 0.55, metalness: 0.45 });
     const gem = (y, z = 0.0, r = 0.018) => mk(sph, glowM, [0, y, z], [r, r, r * 0.7]);
     const edgeLine = (y0, y1, z, wd = 0.004) => mk(box, glowM, [0, (y0 + y1) / 2, z], [wd, y1 - y0, wd * 1.6]);
     const band = (y, r) => { const t = new THREE.Mesh(new THREE.TorusGeometry(r, r * 0.22, 6, 16), M.trim); t.position.y = y; t.rotation.x = Math.PI / 2; t.castShadow = true; grp.add(t); return t; };
@@ -548,6 +794,17 @@ export class FighterView {
       mk(box, goldM, [0, y, 0], [0.055, 0.15, 0.06]); band(y + 0.08, 0.034); band(y - 0.08, 0.034);
       gem(y, 0.036, 0.018); gem(y, -0.036, 0.018); spike([0, y + 0.1, 0], [0, 1, 0], 0.1, 0.02, B);
     };
+    let lashSpec = null;
+    // pieces that hang off a live chain end: built in their own group (lash.js turns it along the last span)
+    const spikedBall = (R, nS, glow) => { const g = new THREE.Group(), add = (o) => { o.castShadow = true; g.add(o); return o; };
+      add(new THREE.Mesh(sph, B)).scale.setScalar(R); add(new THREE.Mesh(sph, B)).scale.set(R * 0.45, R * 0.5, R * 0.45);
+      g.children[1].position.y = -R * 0.9;   // the ring where the chain bites
+      for (let k = 0; k < nS; k++) { const yv = 1 - 2 * (k + 0.5) / nS, rr = Math.sqrt(1 - yv * yv), a = k * 2.399, dir = new THREE.Vector3(Math.cos(a) * rr, yv, Math.sin(a) * rr);
+        const c = add(new THREE.Mesh(cone, B)); c.scale.set(R * 0.18, R * 0.85, R * 0.18); c.position.copy(dir).multiplyScalar(R * 1.25); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); }
+      if (glow) for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4, gm = add(new THREE.Mesh(sph, glowM)); gm.scale.setScalar(R * 0.17); gm.position.set(Math.cos(a) * R * 0.98, 0, Math.sin(a) * R * 0.98); }
+      g.children.forEach((o) => { o.position.y += R; }); return g; };
+    const popper = () => { const g = new THREE.Group(), c = new THREE.Mesh(cone, B); c.scale.set(0.011, 0.06, 0.005); c.position.y = 0.03; c.castShadow = true; g.add(c);
+      for (const sx of [-1, 1]) { const b = new THREE.Mesh(cone, B); b.scale.set(0.004, 0.025, 0.004); b.position.set(sx * 0.008, 0.012, 0); b.rotation.z = sx * 2.5; g.add(b); } return g; };
     switch (w.look) {
       case 'fist': break;  // both wraps are worn on the independently moving hand rigs
       case 'curved': case 'falchion': {
@@ -629,13 +886,9 @@ export class FighterView {
         for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.4; mk(sph, glowM, [Math.cos(a) * R * 0.98, tot - 0.04, Math.sin(a) * R * 0.98], [0.012, 0.012, 0.012]); }
         break; }
       case 'flail': {
-        // short haft, a hanging chain and a spiked ball (drawn taut along the swing: the hit lands at the ball)
+        // short banded haft; the chain and the spiked ball are a live chain (lash.js) that swings, hangs and drags
         const hEnd = yG + 0.32; haft(yG + bk, hEnd, 0.018); band(hEnd, 0.022); mk(sph, B, [0, hEnd + 0.02, 0], [0.025, 0.025, 0.025]);
-        const R = 0.065, cEnd = tot - R; let i = 0;
-        for (let y = hEnd + 0.05; y < cEnd - 0.02; y += 0.045, i++) { const l = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.005, 5, 10), B); l.position.set(0, y, 0); l.rotation.y = i % 2 ? Math.PI / 2 : 0; l.scale.y = 1.5; grp.add(l); }
-        mk(sph, B, [0, tot - R, 0], [R, R, R]);
-        for (let k = 0; k < 12; k++) { const yv = 1 - 2 * (k + 0.5) / 12, rr = Math.sqrt(1 - yv * yv), a = k * 2.399; spike([Math.cos(a) * rr * R, tot - R + yv * R, Math.sin(a) * rr * R], [Math.cos(a) * rr, yv, Math.sin(a) * rr], 0.055, 0.012); }
-        gem(tot - R, R * 0.95, 0.014);
+        lashSpec = { from: hEnd + 0.03, chain: true, n: 9, heavy: 1.4, end: spikedBall(0.065, 12, true) };
         break; }
       case 'sickle': {
         // a hooked crescent turning toward the striking side, edge on the inside of the curve
@@ -660,6 +913,16 @@ export class FighterView {
         mk(box, B, [0, y0, 0], [0.16, 0.022, 0.03]); spike([0.08, y0, 0], [0.3, -1, 0], 0.05, 0.01); spike([-0.08, y0, 0], [-0.3, 1, 0], 0.05, 0.01);
         gem(y0, 0.02, 0.013);
         break; }
+      case 'scythe': {
+        // a long snath with a second hand-grip, and a great hooked blade set square across its head, sweeping forward
+        // (toward the striking side) and down to a point: the edge runs along the inside of the curve
+        haft(0, tot - 0.02, 0.02); band(tot - 0.06, 0.026); band(0.04, 0.023);
+        mk(cyl, M.grip ?? M.wood, [0, yG + 0.42, 0.05], [0.014, 0.12, 0.014]).rotation.x = Math.PI / 2;   // the snath's second handle
+        mk(sph, B, [0, tot - 0.01, 0], [0.03, 0.03, 0.03]);
+        const bl = swept([[-0.02, 0.05], [0.18, 0.1], [0.38, 0.1], [0.56, 0.05], [0.7, -0.07], [0.74, -0.16], [0.6, -0.04], [0.4, 0.0], [0.2, 0.0], [-0.02, -0.03]], 0.012, B, tot - 0.08);
+        const ed = swept([[0.2, 0.0], [0.4, 0.0], [0.6, -0.04], [0.74, -0.16], [0.6, -0.025], [0.4, 0.014], [0.2, 0.014]], 0.004, glowM, tot - 0.08);
+        ed.scale.z = 1.2; spike([0, tot - 0.06, -0.04], [0, 0.2, -1], 0.07, 0.012);
+        break; }
       case 'glaive': {
         // a long haft under a great single-edged crescent blade, a back hook and a gem where blade meets socket
         haft(0, tot - 0.38, 0.021); band(tot - 0.4, 0.028); band(0.05, 0.024);
@@ -679,12 +942,15 @@ export class FighterView {
         for (const [x, l] of [[-0.07, 0.17], [0, 0.24], [0.07, 0.17]]) { mk(cyl, B, [x, tot - 0.22 + l / 2, 0], [0.008, l, 0.008]); mk(cone, B, [x, tot - 0.22 + l + 0.025, 0], [0.016, 0.05, 0.008]); spike([x + (x < 0 ? -0.01 : 0.01), tot - 0.22 + l - 0.03, 0], [x < 0 ? -0.5 : 0.5, -1, 0], 0.03, 0.006); }
         gem(tot - 0.22, 0.02, 0.014);
         break; }
-      case 'whip': {
-        // a braided grip and a tapering lash of hide segments ending in a barbed tip (held taut along the stroke)
-        haft(yG + bk, yG + 0.16, 0.018, M.grip); band(yG + 0.17, 0.02);
-        const n = 22, y0 = yG + 0.18, L = tot - y0;
-        for (let i = 0; i < n; i++) { const t = i / n, r = 0.011 * (1 - t * 0.7); mk(cyl, M.trouser ?? M.wood, [Math.sin(t * 3) * 0.02 * t, y0 + (t + 0.5 / n) * L, 0], [r, L / n * 1.05, r]); if (i % 4 === 3) spike([0, y0 + (t + 0.5 / n) * L, 0], [1, -0.4, 0], 0.025, 0.005); }
-        mk(cone, B, [0, tot + 0.02, 0], [0.012, 0.05, 0.006]);
+      case 'whip': case 'chainwhip': {
+        // a wrapped grip with a weighted pommel; the lash is a live rope (lash.js) from the grip to the sim's tip:
+        // braided hide with iron-studded bands and a barbed popper, or (chainwhip) iron links ending in a spiked weight
+        const chain = w.look === 'chainwhip';
+        haft(yG + bk, yG + 0.16, chain ? 0.02 : 0.018, M.grip); band(yG + 0.17, 0.021); band(yG + bk + 0.02, 0.02);
+        mk(sph, B, [0, yG + bk - 0.012, 0], [0.027, 0.03, 0.027]);
+        if (chain) { gem(yG + bk - 0.012, 0.024, 0.011); mk(box, B, [0, yG + 0.165, 0], [0.09, 0.016, 0.026]); spike([0.05, yG + 0.165, 0], [1, 0.6, 0], 0.03, 0.007); spike([-0.05, yG + 0.165, 0], [-1, 0.6, 0], 0.03, 0.007); }
+        lashSpec = chain ? { from: yG + 0.19, chain: true, n: 24, heavy: 0.5, end: spikedBall(0.042, 10, false) }
+          : { from: yG + 0.19, chain: false, n: 26, heavy: 0, end: popper() };
         break; }
       case 'pike': case 'handlance': {
         // a long ash pole (the pike) or a shorter one-hand lance, a leaf head, steel langets and a rondel
@@ -697,14 +963,28 @@ export class FighterView {
         break; }
       default: haft(0, tot);
     }
+    this.lash?.dispose(); this.lash = null;
+    if (lashSpec) {
+      this.lashGrp ??= (() => { const g = new THREE.Group(); g.name = 'lash'; this.g.add(g); return g; })();
+      const len = tot - lashSpec.from, chain = lashSpec.chain;
+      const linkGeo = Lash.linkGeo ??= new THREE.TorusGeometry(0.42, 0.13, 5, 10);
+      const seg = (i, n) => {
+        const t = i / (n - 1);
+        if (chain) { const m = new THREE.Mesh(linkGeo, B); m.scale.set(0.034, 1, 0.034); m.userData = { twist: true, over: 1.5 }; return m; }
+        const r = 0.0125 * (1 - t * 0.72), stud = i % 5 === 4 && t < 0.8, m = new THREE.Mesh(cyl, B);
+        m.scale.set(stud ? r * 1.35 : r, 1, stud ? r * 1.35 : r); m.userData = { over: 1.08 }; return m;
+      };
+      this.lash = new Lash({ parent: this.lashGrp, n: lashSpec.n, length: len, seg, end: lashSpec.end, heavy: lashSpec.heavy });
+      this.lashFrom = lashSpec.from;
+    }
     if (EL && w.look !== 'fist') {
       // embers or frost motes ride the striking end of the weapon
       const n = 26, y0 = ['blade', 'curved', 'falchion', 'rapier', 'greatsword', 'scimitar', 'whip'].includes(w.look) ? yG + 0.18 : Math.max(yG, tot - 0.35);
       const pos = new Float32Array(n * 3), seed = new Float32Array(n);
       for (let i = 0; i < n; i++) seed[i] = Math.random();
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const pm = new THREE.PointsMaterial({ color: EL.mote, size: EL.size, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
-      this.motes = new THREE.Points(geo, pm); this.motes.frustumCulled = false; grp.add(this.motes);
+      const pm = new THREE.PointsMaterial({ color: EL.mote, size: EL.size, map: SPARK, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+      this.motes = new THREE.Points(geo, pm); this.motes.frustumCulled = false; (this.lash ? this.lashGrp : grp).add(this.motes);
       this.moteSpan = [y0, tot]; this.moteSeed = seed;
     }
     this.weaponGrp = grp; this.g.add(grp);
@@ -723,9 +1003,22 @@ export class FighterView {
   buildShield(sh, ins, facing = 'wood') {
     if (!sh || sh.radius === 0) { this.shieldGrp = null; return; }
     const R = sh.radius, grp = new THREE.Group();
-    const faceMat = new THREE.MeshStandardMaterial({ map: shieldTexture(ins.id, sh.look === 'tower' || sh.id === 'heater' ? 'heater' : 'round'), roughness: 0.8 });
-    // the rim and boss are the shield's facing: plain steel on wood, else the metal it is faced with
-    const rimMat = facing !== 'wood' && MATERIAL_LOOK[facing] ? this.armorMaterial(facing) : this.mats.steel;
+    const materialId = facing === 'wood' || facing === 'steel' || (facing !== 'leather' && MATERIAL_LOOK[facing]) ? facing : 'wood';
+    const timber = materialId === 'wood' || materialId === 'briar';
+    const L = materialId === 'wood' ? { color:'#a07245', rough:.84, metal:0 }
+      : materialId === 'steel' ? { color:'#b6c2ce', rough:.25, metal:.9 } : MATERIAL_LOOK[materialId];
+    const faceMat = new THREE.MeshPhysicalMaterial({
+      map: shieldTexture(ins.id, sh.look === 'tower' || sh.look === 'heater' ? 'heater' : 'round', materialId),
+      color: L.color, roughness: L.rough, metalness: L.metal, clearcoat: timber ? 0 : .58,
+      emissive: L.emissive ?? '#000000', envMapIntensity: timber ? .55 : 1.3,
+    });
+    faceMat.userData.shieldMaterial = materialId;
+    if (timber) { faceMat.bumpMap = faceMat.map; faceMat.bumpScale = .009; }
+    // Wood gets separate iron hardware; a metal or gem shield keeps its own facing on the edges.
+    const rimMat = timber ? this.mats.steel.clone() : materialId === 'steel' ? new THREE.MeshPhysicalMaterial({
+      color: L.color, roughness: L.rough, metalness: L.metal,
+    }) : this.classicArmorMaterial(materialId);
+    this.shieldPaint = [faceMat, rimMat].map(m=>[m,m.color.clone()]);
     let body;
     if (sh.look === 'tower') {
       // knee to crown: a tall rounded-top body shield, centred on the pose
@@ -733,14 +1026,54 @@ export class FighterView {
       // (the hitbox stays the full radius R; only the look is trimmed)
       // a plain iron rectangle with small rounded corners: square top, reinforced edges
       const W = R * 0.46, lo = -R * 0.78, hi = R * 0.96, mid = (hi + lo) / 2, c = 0.04, s = new THREE.Shape();
-      s.moveTo(-W + c, lo); s.lineTo(W - c, lo); s.quadraticCurveTo(W, lo, W, lo + c); s.lineTo(W, hi - c); s.quadraticCurveTo(W, hi, W - c, hi);
-      s.lineTo(-W + c, hi); s.quadraticCurveTo(-W, hi, -W, hi - c); s.lineTo(-W, lo + c); s.quadraticCurveTo(-W, lo, -W + c, lo); s.closePath();
+      if(sh.id==='pavise'){
+        s.moveTo(0,lo-.04);s.quadraticCurveTo(W*.73,lo+.02,W,lo+.17);s.lineTo(W,hi-.12);
+        s.quadraticCurveTo(W*.46,hi-.005,0,hi+.055);s.quadraticCurveTo(-W*.46,hi-.005,-W,hi-.12);
+        s.lineTo(-W,lo+.17);s.quadraticCurveTo(-W*.73,lo+.02,0,lo-.04);
+      }else{
+        s.moveTo(-W+c,lo);s.lineTo(W-c,lo);s.quadraticCurveTo(W,lo,W,lo+c);s.lineTo(W,hi-c);s.quadraticCurveTo(W,hi,W-c,hi);
+        s.lineTo(-W+c,hi);s.quadraticCurveTo(-W,hi,-W,hi-c);s.lineTo(-W,lo+c);s.quadraticCurveTo(-W,lo,-W+c,lo);
+      }
+      s.closePath();
       const g = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1 });
-      // the face carries the fighter's colours like the other shields; the iron shows on the reinforced edges
+      // Fit the material texture to the tall shield face.
       const t = faceMat.map; t.repeat.set(1 / (2 * W), 1 / (hi - lo)); t.offset.set(0.5, -lo / (hi - lo)); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
       body = new THREE.Mesh(g, [faceMat, rimMat]); body.position.set(0, mid, -0.025);
+      // Bind both faces so the shield reads from either corner of the spectator camera.
+      const braces = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), rimMat, 4);
+      const rivets = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 5), rimMat, 12);
+      const fitting = new THREE.Object3D();
+      let band = 0, stud = 0;
+      for (const side of [-1, 1]) {
+        for (const y of [lo + .18, hi - .18]) {
+          fitting.position.set(0, y + mid, side * .037);
+          fitting.scale.set(W * 1.91, .034, .016);
+          fitting.updateMatrix();
+          braces.setMatrixAt(band++, fitting.matrix);
+          for (const x of [-.85, 0, .85]) {
+            fitting.position.set(x * W, y + mid, side * .048);
+            fitting.scale.set(.012, .012, .008);
+            fitting.updateMatrix();
+            rivets.setMatrixAt(stud++, fitting.matrix);
+          }
+        }
+      }
+      braces.castShadow = true;
+      grp.add(braces, rivets);
+      const boss = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), rimMat);
+      boss.position.set(0, mid, .035);
+      boss.scale.set(W * .28, W * .39, .056);
+      grp.add(boss);
     } else if (sh.look === 'heater') {
-      const s = new THREE.Shape(); s.moveTo(-R, R * 0.85); s.lineTo(R, R * 0.85); s.lineTo(R, 0); s.quadraticCurveTo(R * 0.9, -R * 0.95, 0, -R * 1.25); s.quadraticCurveTo(-R * 0.9, -R * 0.95, -R, 0); s.lineTo(-R, R * 0.85);
+      const s = new THREE.Shape();
+      if(sh.id==='kite'){
+        s.moveTo(0,R*1.08);s.quadraticCurveTo(R*.9,R*1.01,R*.83,R*.43);
+        s.quadraticCurveTo(R*.67,-R*.56,0,-R*1.42);s.quadraticCurveTo(-R*.67,-R*.56,-R*.83,R*.43);
+        s.quadraticCurveTo(-R*.9,R*1.01,0,R*1.08);
+      }else{
+        s.moveTo(-R,R*.85);s.lineTo(R,R*.85);s.lineTo(R,0);s.quadraticCurveTo(R*.9,-R*.95,0,-R*1.25);s.quadraticCurveTo(-R*.9,-R*.95,-R,0);s.lineTo(-R,R*.85);
+      }
+      s.closePath();
       const g = new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: true, bevelSize: 0.01, bevelThickness: 0.01, bevelSegments: 1 });
       const t = faceMat.map; t.repeat.set(1 / (2 * R), 1 / (2 * R)); t.offset.set(0.5, 0.5); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
       body = new THREE.Mesh(g, [faceMat, rimMat]); body.position.z = -0.02;
@@ -812,19 +1145,48 @@ export class FighterView {
     }
     // hair or helm
     // a broken helm is gone: the bare head, hair and face show again
+    // the sculpted head is smaller than the old ellipsoid: hair, helm and face bits shrink to fit it
+    const hf = this.human?.ready ? HEAD_FIT.map((v) => v * headScale(RW)) : null;
+    if (this.human) {
+      const on = this.human.ready; this.human.group.visible = on;
+      if (on) { for (const o of this.humanHides) o.visible = false; this.human.apply(J, fwd, hq, RW, !!pose.rag); }
+      // once the body is in, its fitted shells take over from the capsule cuirass and leg plates
+      if (modernArmor && on && !this._shells) {
+        this._shells = true;
+        const swap = (slot, old) => {
+          const m = this.armorMats[slot]; if (!m) return; const sh = this.human.shell(slot, m); if (!sh) return;
+          m.side = THREE.DoubleSide;
+          for (const o of old) o.visible = false;
+          this.armor[slot] = [...this.armor[slot].filter((o) => !old.includes(o)), sh];
+        };
+        if (this.cuirass) swap('torso', [this.cuirass]);
+        if (this.cuisse) swap('legs', [...this.cuisse, ...this.greave]);
+        // look=souls: the arms are plated too, in the cuirass's metal, and leave with it when the torso armour breaks
+        if (SOULS && this.cuirass && this.armorMats.torso) {
+          const sh = this.human.shell('arms', this.armorMats.torso); if (sh) this.armor.torso.push(sh);
+          // and the hands go into dark leather gauntlets
+          for (const h of [this.handL, this.handR]) if (h?.isMesh) h.material = this.mats.boot;
+        }
+      }
+    }
     const helmOn = !!this.helm && !this.helmetShattered && (snap.armorCondition?.head ?? 1) > 0.001;
     if (this.helm && helmOn !== this._helmOn) { this._helmOn = helmOn; for (const o of this.helmHides ?? []) o.visible = !helmOn; }
+    const enclosed = helmOn && this.helmClosed;
+    this.human?.coverHead(enclosed);
+    this.head.visible = !enclosed && !this.human?.ready;
     const bare = !helmOn;
-    const hqv = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
-    const placeParts = (list, on) => { for (const q of list ?? []) { q.m.visible = on; if (!on) continue; q.m.position.copy(hqv(...q.pos)); q.m.scale.set(...q.sc); q.m.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...q.rot))); } };
-    placeParts(this.hairParts, bare && this.hairStyle !== 'bald'); placeParts(this.faceHairParts, !(helmOn && this.helmClosed));
+    const hqv = (x, y, z) => (hf ? new THREE.Vector3(x * hf[0], y * hf[1], z * hf[2]) : new THREE.Vector3(x, y, z)).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
+    const placeParts = (list, on) => { for (const q of list ?? []) { q.m.visible = on; if (!on) continue; q.m.position.copy(hqv(...q.pos)); q.m.scale.set(...q.sc); if (hf) q.m.scale.multiply(new THREE.Vector3(...hf)); q.m.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...q.rot))); } };
+    placeParts(this.hairParts, bare && this.hairStyle !== 'bald'); placeParts(this.faceHairParts, !(helmOn && this.helmClosed)); placeParts(this.markParts, !(helmOn && this.helmClosed));
     if (this.hairStyle === 'bald') { this.hair.visible = false; } else
-    this.hair.visible = bare; if (bare) { this.hair.position.set(J.head[0], J.head[1] + 0.006, J.head[2]); this.hair.scale.set(0.118, 0.13, 0.126); this.hair.quaternion.copy(hq); }
+    this.hair.visible = bare; if (bare) { this.hair.position.set(J.head[0], J.head[1] + 0.006, J.head[2]); this.hair.scale.set(0.126, 0.141, 0.137); if (hf) this.hair.scale.multiply(new THREE.Vector3(...hf)); this.hair.quaternion.copy(hq); }
     if (this.helm) this.helm.visible = helmOn;
-    if (helmOn) { this.helm.position.fromArray(J.head); this.helm.quaternion.copy(hq); this.helm.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(hq), 0.004); }
+    if (helmOn) { this.helm.position.fromArray(J.head); this.helm.quaternion.copy(hq); this.helm.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(hq), 0.004); if (hf) this.helm.scale.set(...hf); }
     // face + ancestry bits, in the head's local frame
-    const loc = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(hq).add(new THREE.Vector3().fromArray(J.head));
+    const loc = hqv;
     this.ears.forEach((e, i) => {
+      e.visible = !enclosed && !(hf && this.anc.look.ears === 'round');
+      if (!e.visible) return;
       const s = i ? 1 : -1, long = this.anc.look.ears === 'long', round = this.anc.look.ears === 'round';
       e.position.copy(loc(s * 0.112, 0.02, -0.005)); e.quaternion.copy(hq);
       if (round) e.scale.set(0.018, 0.034, 0.024);
@@ -832,7 +1194,7 @@ export class FighterView {
     });
     this.tusks.forEach((t, i) => { const s = i ? 1 : -1; t.position.copy(loc(s * 0.04, -0.045, 0.108)); t.scale.set(0.014, 0.06, 0.014); t.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.5, 0, 0))); });
     if (this.beard) { this.beard.position.copy(loc(0, -0.15, 0.05)); this.beard.scale.set(0.085, 0.2, 0.06); this.beard.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI)); }
-    if (this.snout) { this.snout.position.copy(loc(0, -0.035, 0.145)); this.snout.scale.set(0.08, 0.06, 0.1); this.snout.quaternion.copy(hq); this.crest.position.copy(loc(0, 0.12, -0.03)); this.crest.scale.set(0.02, 0.05, 0.16); this.crest.quaternion.copy(hq); }
+    if (this.crest) { this.crest.position.copy(loc(0, 0.12, -0.03)); this.crest.scale.set(0.02, 0.05, 0.16); this.crest.quaternion.copy(hq); }
     if (this.tail.length) {
       let p = new THREE.Vector3().fromArray(J.pelvis).add(new THREE.Vector3(0, -0.06, 0)).addScaledVector(fwd, -0.1);
       let dir = fwd.clone().multiplyScalar(-1); const sway = Math.sin(time * 2 + (snap.walkPhase ?? 0)) * 0.25 * (0.4 + (snap.stepAmp ?? 0));
@@ -846,8 +1208,7 @@ export class FighterView {
     if (this.cuirass) { place(this.cuirass, [wBase[0], wBase[1] - 0.02, wBase[2]], [cTop[0], cTop[1] + 0.03, cTop[2]], 0.23, 0.17, fwd); for (const [i, p] of [J.shoulderL, J.shoulderR].entries()) { this.pauldron[i].position.set(p[0] + (i ? 0.025 : -0.025), p[1] + 0.025, p[2]); this.pauldron[i].scale.set(0.1, 0.06, 0.1); this.pauldron[i].rotation.set(0, snap.yaw, 0);
         const sx = i ? 1 : -1, side = new THREE.Vector3().crossVectors(Y, fwd).multiplyScalar(-sx);
         this.lame[i].position.set(p[0] + side.x * 0.045, p[1] - 0.02, p[2] + side.z * 0.045); this.lame[i].scale.set(0.085, 0.04, 0.09); this.lame[i].rotation.set(0, snap.yaw, sx * 0.5);
-        this.rim[i].position.set(p[0] + (i ? 0.025 : -0.025), p[1] + 0.03, p[2]); this.rim[i].scale.set(0.1, 0.1, 0.1); this.rim[i].rotation.set(Math.PI / 2, 0, 0); }
-      place(this.gorget, lerp(J.neck, J.chest, 0.25), lerp(J.neck, J.head, 0.25), 0.085);
+      }
       // the cloak: hangs down the back along the trunk, swings with the stride and drags behind a lunge
       const dn = [J.pelvis[0] - J.neck[0], J.pelvis[1] - J.neck[1], J.pelvis[2] - J.neck[2]], dl = Math.hypot(...dn) || 1;
       const sw = (snap.stepAmp ?? 0) * 0.6 + 0.08;
@@ -867,11 +1228,40 @@ export class FighterView {
     this.weaponGrp.position.copy(_a);
     _z.copy(fwd).addScaledVector(_d, -fwd.dot(_d)); if (_z.lengthSq() < 1e-4) _z.set(0, 0, 1); _z.normalize(); _x.crossVectors(_d, _z).normalize();
     _m.makeBasis(_x, _d, _z); this.weaponGrp.quaternion.setFromRotationMatrix(_m);
+    if (this.lash) {
+      // the arm's intent drives the rope: slack at rest, trailing the hand in the windup, rolling out to the sim's tip
+      // in the strike (pinned there, so contact is drawn where it lands), easing back to slack in the recovery
+      const a = snap.action, ph = a && (a.kind === 'attack' || a.kind === 'counter') ? a.phase : null, f = a?.dur ? Math.min(1, a.t / a.dur) : 0;
+      const drive = pose.rag ? 0 : ph === 'active' ? 1 : ph === 'windup' ? 0.1 + 0.3 * f : ph === 'recovery' ? 0.25 * (1 - f) : 0.03;
+      _lv.copy(_a).addScaledVector(_d, this.lashFrom);
+      // Flails have a short, weighted head. Only the two flexible lashes use the authored curve.
+      let activePath = !pose.rag && ph && weapon?.category === 'whip'
+        ? lashPath(_lv.toArray(), _b.toArray(), ph, f, this.lash.n - 1)
+        : null;
+      if (activePath && ph === 'recovery') {
+        // Let gravity take the cord as the hand returns to guard. The chain settles later.
+        const slack = Math.max(0, (f - (weapon.id === 'chainwhip' ? .32 : .15)) / (weapon.id === 'chainwhip' ? .68 : .85));
+        const sag = slack * slack;
+        const anchor = activePath[0], length = this.lash.L * (this.lash.n - 1);
+        activePath = activePath.map((point, i) => lerp(point,
+          [anchor[0], Math.max(.025, anchor[1] - length * i / (this.lash.n - 1)), anchor[2]], sag));
+      }
+      if (activePath) this.lash.setPath(activePath);
+      else this.lash.update(_lv, _b, drive, dt);
+    }
     if (this.trail) {
+      const swing = snap.action;
+      const releasing = !pose.rag && swing?.phase === 'active' && ['attack', 'counter'].includes(swing.kind);
+      if (!releasing || this.trailSequence !== swing.seq) this.trailHist.length = 0;
+      this.trailSequence = releasing ? swing.seq : null;
       // keep the last frames of the blade's sweep; brighter while it moves fast, gone when it rests
       const H = this.trailHist, tip = [W.b[0], W.b[1], W.b[2]], mid = [W.a[0] + (W.b[0] - W.a[0]) * 0.45, W.a[1] + (W.b[1] - W.a[1]) * 0.45, W.a[2] + (W.b[2] - W.a[2]) * 0.45];
+      if (this.lash) {
+        this.lash.tipPos().toArray(tip);
+        this.lash.p[Math.floor((this.lash.n - 1) * .82)].toArray(mid);
+      }
       const prev = H[0], sp = prev && dt > 0 ? Math.hypot(tip[0] - prev.t[0], tip[1] - prev.t[1], tip[2] - prev.t[2]) / Math.max(dt, 1 / 120) : 0;
-      if (dt > 0) { H.unshift({ t: tip, m: mid, k: Math.min(1, Math.max(0, (sp - 3.5) / 6)) }); if (H.length > this.TRAIL_N) H.pop(); }
+      if (releasing && dt > 0) { H.unshift({ t: tip, m: mid, k: Math.min(1, Math.max(0, (sp - 3.5) / 6)) }); if (H.length > this.TRAIL_N) H.pop(); }
       const P = this.trail.geometry.attributes.position.array, C = this.trail.geometry.attributes.color.array, c = this.trailCol;
       let any = false;
       for (let i = 0; i < this.TRAIL_N; i++) {
@@ -880,6 +1270,7 @@ export class FighterView {
         P.set(h.t, i * 6); P.set(h.m, i * 6 + 3);
         C[i * 6] = c.r * f; C[i * 6 + 1] = c.g * f; C[i * 6 + 2] = c.b * f; C[i * 6 + 3] = 0; C[i * 6 + 4] = 0; C[i * 6 + 5] = 0;
       }
+      this.trail.geometry.setDrawRange(0, Math.max(0, H.length - 1) * 6);
       this.trail.visible = any && H.length > 2;
       this.trail.geometry.attributes.position.needsUpdate = true; this.trail.geometry.attributes.color.needsUpdate = true;
     }
@@ -895,7 +1286,8 @@ export class FighterView {
         if (SHIELDS[this.loadout.shield].look === 'heater') { _x.crossVectors(Y, n).normalize(); _z.crossVectors(n, _x).normalize(); _m.makeBasis(_x, _z, n); this.shieldGrp.quaternion.setFromRotationMatrix(_m); }
         this.pulse = Math.max(0, this.pulse - dt * 4);
         this.shieldFlash.material.opacity = this.pulse * 0.8; const sc = 1 + (1 - this.pulse) * 0.0; this.shieldFlash.scale.setScalar(sc);
-        const cond = snap.shieldCondition ?? 1; this.shieldBody.material.forEach?.((m) => { if (m.color) m.color.setScalar(0.45 + 0.55 * cond); });
+        const cond = snap.shieldCondition ?? 1;
+        for (const [m,base] of this.shieldPaint ?? []) m.color.copy(base).multiplyScalar(0.45+0.55*cond);
       }
     }
     // the flask: a small clay-and-glass bottle in the drinking hand, tipped up as it reaches the lips
@@ -942,7 +1334,7 @@ export class FighterView {
     const stain = this.stain ?? 0;
     if (stain !== this._stainShown) {
       this._stainShown = stain;
-      for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.trouser]) { m.userData.base0 ??= m.color.clone(); m.color.copy(m.userData.base0).lerp(BLOOD_STAIN, stain * 0.42); }
+      for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.trouser, ...(this.human?.materials.slice(0, 2) ?? [])]) { m.userData.base0 ??= m.color.clone(); m.color.copy(m.userData.base0).lerp(BLOOD_STAIN, stain * 0.42); }
     }
     // hit flash decays
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
@@ -950,7 +1342,7 @@ export class FighterView {
     // a burning fighter flickers orange, a chilled one glows a cold blue, under any hit flash
     const st = snap.burning ? STATUS_BURN : snap.shocked ? STATUS_SHOCK : snap.chilled ? STATUS_CHILL : snap.poisoned ? STATUS_POISON : null;
     const sk = st ? (snap.burning ? 0.22 + 0.16 * Math.sin(time * 23) * Math.sin(time * 7.3) : snap.shocked ? 0.15 + 0.2 * (Math.sin(time * 61) > 0 ? 1 : 0) : 0.2) : 0;
-    for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats)]) {
+    for (const m of [this.mats.skin, this.mats.chestSkin, this.mats.bellySkin, this.mats.cloth, this.mats.trouser, ...Object.values(this.armorMats), ...(this.human?.materials ?? [])]) {
       if (!m.emissive) continue;
       m.emissive.copy(this.flashColor).multiplyScalar(k * 0.9);
       if (st) m.emissive.r += st.r * sk, m.emissive.g += st.g * sk, m.emissive.b += st.b * sk;
@@ -963,7 +1355,12 @@ export class FighterView {
         const s = this.moteSeed[i], ph = (time * (fire ? 0.9 : 0.25) + s * 7.3) % 1;
         const y = y0 + (y1 - y0) * ((s * 3.7) % 1) + (fire ? ph * 0.12 : 0);
         const sw = fire ? 0.03 + ph * 0.05 : 0.045;
-        a.setXYZ(i, Math.sin(s * 40 + time * (fire ? 6 : 1.3)) * sw, y, Math.cos(s * 31 + time * (fire ? 5 : 1.1)) * sw * 0.8);
+        const dx=Math.sin(s*40+time*(fire?6:1.3))*sw, dz=Math.cos(s*31+time*(fire?5:1.1))*sw*.8;
+        if (this.lash) {
+          const points=this.lash.p, k=(.25+ph*.75)*(points.length-1), j=Math.min(points.length-2,Math.floor(k));
+          const v=points[j], w=points[j+1], t=k-j;
+          if(v&&w) a.setXYZ(i,v.x+(w.x-v.x)*t+dx,v.y+(w.y-v.y)*t,v.z+(w.z-v.z)*t+dz);
+        } else a.setXYZ(i,dx,y,dz);
       }
       a.needsUpdate = true;
       this.motes.material.opacity = fire ? 0.95 - 0.4 * Math.abs(Math.sin(time * 9)) : 0.75;
@@ -972,10 +1369,12 @@ export class FighterView {
 
   armorPieces(slot) {
     const p=this.workshopArmor?.pieces(slot);
-    return p?.length ? p : this.armor[slot]??[];
+    if (p?.length) return p;
+    // fitted shells ride the skeleton: what flies off is a still copy, the shell itself just goes
+    return (this.armor[slot] ?? []).map((o) => (o.isSkinnedMesh && this.human ? this.human.bake(o) : o));
   }
 
-  dispose() { this.bodyRig?.dispose(); this.g.removeFromParent(); }
+  dispose() { this.bodyRig?.dispose(); this.human?.dispose(); this.g.removeFromParent(); }
 }
 
 export function lerpPose(p0, p1, t) {

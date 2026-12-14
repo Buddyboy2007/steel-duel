@@ -45,6 +45,12 @@ export function empireFor(flag) {
 }
 
 // A small square badge: the empire's field colour with its motif in the ink colour.
+export function empireForIdentity(identity) {
+  if (!identity) return null;
+  if (identity.empire == null) return empireFor(identity.flag);
+  return Object.hasOwn(EMPIRES, identity.empire) ? { id: identity.empire, ...EMPIRES[identity.empire] } : null;
+}
+
 export function drawEmblem(g, id, x, y, s) {
   const E = EMPIRES[id]; if (!E) return;
   const cx = x + s / 2, cy = y + s / 2, u = s / 20;

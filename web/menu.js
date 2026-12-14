@@ -1,16 +1,16 @@
+import { hosted } from './storage.js';
 // Main menu: pick both fighters (Exhibition), start the hands-off loop (Auto battles), or get the OBS URL.
 // Choices are handed to the game page as URL parameters (see src/sim/custom.js); nothing here touches the sim.
 import rules from '../src/rules/index.js';
-import { WEAPONS, SHIELDS, GEAR_BUDGET, weaponCard, loadoutCost, validateLoadout } from '../src/sim/catalog.js';
+import { WEAPONS, SHIELDS, SHIELD_MATS, BLADES, shieldDurability, GEAR_BUDGET, weaponCard, loadoutCost, validateLoadout } from '../src/sim/catalog.js';
 import { PERSONALITIES } from '../src/agents/reactive.js';
-import { cleanCorner } from '../src/sim/custom.js';
+import { cleanCorner, ARCHETYPES } from '../src/sim/custom.js';
 import { ROSTER, setActivePicks, identityOf, teamColors, cornerColors } from '../src/sim/roster.js';
 import { FLAGS, drawFlag } from '../src/sim/flags.js';
 import { empireFor } from '../src/sim/empires.js';
-import { stanceCard } from '../src/sim/stances.js';
 
 // Each AI's colour/flag/stance picks, as the game will use them (data/picks.json over the defaults).
-try { const r = await fetch('/api/picks', { cache: 'no-store' }); if (r.ok) setActivePicks((await r.json()).picks ?? {}); } catch { /* defaults */ }
+if (!hosted) try { const r = await fetch('/api/picks', { cache: 'no-store' }); if (r.ok) setActivePicks((await r.json()).picks ?? {}); } catch { /* defaults */ }
 const flagUrl = (code) => { const c = document.createElement('canvas'); c.width = 60; c.height = 40; drawFlag(c.getContext('2d'), code, 0, 0, 60, 40); return c.toDataURL(); };
 
 const desc = rules.describe();
@@ -65,9 +65,8 @@ function cornerHtml(side) {
     return `<button class="ai-chip ${c.ai === r.id ? 'on' : ''}" data-ai="${r.id}" style="--team:${teamColors(x.color).main}" title="${esc(`${x.name} (${x.maker}) · ${FLAGS[x.flag]?.name ?? x.flag}${x.picksBy === 'stand-in' ? ' · stand-in picks' : ' · its own picks'}`)}">
       <i class="sw"></i><img class="fl" alt="" src="${flagUrl(x.flag)}"><b>${esc(x.name)}</b></button>`;
   }).join('');
-  const st = id.stance ? stanceCard(id.stance) : null;
   const pickNote = id.picksBy === 'stand-in'
-    ? `<span class="standin">Stand-in picks</span> ${esc(id.name)} has not sent its colour, flag or stance yet, so these are placeholders.`
+    ? `<span class="standin">Stand-in picks</span> ${esc(id.name)} has not sent its colour or flag yet, so these are placeholders.`
     : `<span class="own">Its own picks</span>${id.note ? ' ' + esc(id.note) : ''}`;
   // the AI's own style pick (never a stand-in's placeholder) gets a mark on its button
   const ownStyle = id.picksBy !== 'stand-in' ? id.style : null;
@@ -79,22 +78,31 @@ function cornerHtml(side) {
   const styleDetail = `<div class="style-detail"><p>${esc(sp.blurb)}</p>
       <div class="meter"><span>aggression</span><i style="--v:${sp.aggression * 100}%"></i><span>caution</span><i style="--v:${sp.caution * 100}%"></i><span>footwork</span><i style="--v:${sp.footwork * 100}%"></i><span>feints</span><i style="--v:${sp.feintRate * 100}%"></i><span>grappling</span><i style="--v:${sp.grapple * 100}%"></i></div></div>`;
   const opt = (obj, cur, label = (v) => v.name) => Object.entries(obj).map(([id, v]) => `<option value="${id}" ${id === cur ? 'selected' : ''}>${esc(label(v, id))}</option>`).join('');
-  const matOpts = (cur) => `<option value="" ${!cur ? 'selected' : ''}>Bare</option>` + opt(desc.materials, cur, (m) => `${m.name} (${m.cost} pt)`);
-  const g = c.gear;
+  const g = c.gear, wielded = WEAPONS[g.weapon];
+  const armorSet = g.armor?.torso ?? desc.slots.map((sl) => g.armor?.[sl]).find(Boolean) ?? '';
+  const matOpts = (cur) => `<option value="" ${!cur ? 'selected' : ''}>No armor</option>` + opt(desc.materials, cur, (m) => `${m.name} set · ${m.cost * desc.slots.length} pt`);
+  const blades = Object.fromEntries(Object.entries(BLADES).filter(([, b]) => !b.edgedOnly || wielded?.damage?.cut || wielded?.damage?.pierce));
+  const shieldSelected = g.shield && g.shield !== 'none' && wielded?.hands !== 2;
   return `
     <div class="c-head" style="--team:${teamColors(id.color).main}"><span class="c-tag">${side === 'red' ? 'Left' : 'Right'} corner</span>
       <img class="c-flag" alt="${esc(FLAGS[id.flag]?.name ?? id.flag)}" src="${flagUrl(id.flag)}"><span class="c-name">${esc(id.name)}</span><span class="c-maker">${esc(id.maker)}</span>${empireFor(id.flag) ? `<span class="c-empire" title="${esc(empireFor(id.flag).era)}">${esc(empireFor(id.flag).name)}</span>` : ''}
       <button class="ghost small" data-act="roll" title="Random AI">⟳</button></div>
     <div><div class="lbl">AI</div><div class="ai-grid">${chips}</div>
-      <div class="pick-note">${pickNote}<br><small>Colour ${esc(id.color)} · ${esc(FLAGS[id.flag]?.name ?? id.flag)} · stance: ${st ? `${esc(st.name)} — ${esc(st.blurb)}` : 'chosen in the ring to suit its gear'}</small></div></div>
+      <div class="pick-note">${pickNote}<br><small>Colour ${esc(id.color)} · ${esc(FLAGS[id.flag]?.name ?? id.flag)} · guard: set by equipped gear</small></div></div>
     <div><div class="lbl">Fighting style <small>how the fight engine pilots it</small></div><div class="styles">${styles}</div>${styleDetail}</div>
     <div><div class="lbl">Gear</div>
       <span class="seg"><button data-preset="0" class="${c.preset ? '' : 'on'}">Fighter picks (fair)</button><button data-preset="1" class="${c.preset ? 'on' : ''}">Test preset</button></span>
       ${c.preset ? `
+        <div class="arche" title="One-click archetype kits: forced gear, labelled as a test preset">${Object.entries(ARCHETYPES).map(([k, a]) => `<button class="small${c.arch === k ? ' on' : ''}" data-arch="${k}" title="${esc(a.blurb)}">${esc(a.name)}</button>`).join('')}</div>
         <div class="gear-grid">
           <span>Weapon</span><select data-g="weapon">${opt(WEAPONS, g.weapon, (w, id) => `${w.name} · ${w.hands === 2 ? '2h' : '1h'} · ${w.cost} pt`)}</select>
+          <span>Weapon material</span><select data-g="blade" ${g.weapon === 'unarmed' ? 'disabled' : ''}>${opt(blades, g.blade ?? 'steel')}</select>
           <span>Shield</span><select data-g="shield" ${WEAPONS[g.weapon]?.hands === 2 ? 'disabled' : ''}>${opt(SHIELDS, g.shield, (s) => s.id === 'none' ? 'No shield' : `${s.name} · ${s.cost} pt`)}</select>
-          ${desc.slots.map((sl) => `<span>${sl[0].toUpperCase() + sl.slice(1)}</span><select data-armor="${sl}">${matOpts(g.armor?.[sl])}</select>`).join('')}
+          <span>Shield material</span><select data-g="shieldMat" ${shieldSelected ? '' : 'disabled'}>${opt(SHIELD_MATS, g.shieldMat ?? 'wood', (m) => {
+            const d = shieldDurability(g.shield, m.id) / shieldDurability(g.shield, 'wood');
+            return Number.isFinite(d) ? `${m.name} · ×${d.toFixed(2)} durability` : `${m.name} · unbreakable`;
+          })}</select>
+          <span>Armor set</span><select data-g="armorSet">${matOpts(armorSet)}</select>
         </div>
         <div class="wcard"></div>
         <div class="budget"></div>
@@ -138,9 +146,18 @@ function wireCorner(side) {
   const el = $(`.corner[data-side="${side}"]`), c = () => state[side];
   el.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.dataset.g === 'weapon') { c().gear.weapon = t.value; if (WEAPONS[t.value].hands === 2) c().gear.shield = 'none'; persist(); renderCorner(side); return; }
-    if (t.dataset.g === 'shield') c().gear.shield = t.value;
-    if (t.dataset.armor) c().gear.armor = { ...c().gear.armor, [t.dataset.armor]: t.value || null };
+    if (t.dataset.g || t.dataset.armor) c().arch = null;
+    if (t.dataset.g === 'weapon') {
+      const g = c().gear, w = WEAPONS[t.value];
+      g.weapon = t.value;
+      if (w.hands === 2) g.shield = 'none';
+      if (t.value === 'unarmed' || !BLADES[g.blade] || (BLADES[g.blade].edgedOnly && !(w.damage?.cut || w.damage?.pierce))) g.blade = 'steel';
+      persist(); renderCorner(side); return;
+    }
+    if (t.dataset.g === 'shield') { c().gear.shield = t.value; c().gear.shieldMat ??= 'wood'; persist(); renderCorner(side); return; }
+    if (t.dataset.g === 'blade') c().gear.blade = t.value;
+    if (t.dataset.g === 'shieldMat') c().gear.shieldMat = t.value;
+    if (t.dataset.g === 'armorSet') c().gear.armor = Object.fromEntries(desc.slots.map((sl) => [sl, t.value || null]));
     persist(); refreshGear(side); validate();
   });
   el.addEventListener('click', (e) => {
@@ -151,6 +168,7 @@ function wireCorner(side) {
     else if (b.dataset.ai) { c().ai = b.dataset.ai; takeOwnStyle(); }
     else if (b.dataset.style) c().personality = b.dataset.style;
     else if (b.dataset.preset) c().preset = b.dataset.preset === '1';
+    else if (b.dataset.arch && ARCHETYPES[b.dataset.arch]) { c().arch = b.dataset.arch; c().gear = structuredClone(ARCHETYPES[b.dataset.arch].gear); }
     else return;
     persist(); renderCorner(side);
   });
@@ -159,14 +177,14 @@ function wireCorner(side) {
 // ---------------------------------------------------------------- validation + start
 function cornerSpec(side) {
   const c = state[side];
-  return cleanCorner({ ai: c.ai, personality: c.personality, gear: c.preset ? c.gear : {} }, side === 'red' ? 'claude' : 'chatgpt');
+  return cleanCorner({ ai: c.ai, personality: c.personality, gear: c.preset ? { ...c.gear, blade: c.gear.blade ?? 'steel', shieldMat: c.gear.shieldMat ?? 'wood' } : {} }, side === 'red' ? 'claude' : 'chatgpt');
 }
 function validate() {
   const errs = [];
   for (const side of ['red', 'blue']) {
     const c = state[side];
     if (c.preset) {
-      const lo = { ancestry: 'human', inspiration: 'anglosaxon', weapon: c.gear.weapon, shield: c.gear.shield, armor: c.gear.armor };
+      const lo = { ancestry: 'human', inspiration: 'anglosaxon', ...c.gear };
       const v = validateLoadout(lo, rules);
       if (!v.ok) errs.push(`${side}: ${v.errors.join('; ')}`);
     }
@@ -184,7 +202,7 @@ $('#seed-roll').addEventListener('click', newSeed);
 
 function gameUrl(params) {
   const p = new URLSearchParams(params);
-  return `/web/index.html?${p}`;
+  return `index.html?${p}`;
 }
 $('#start').addEventListener('click', () => {
   if (!validate()) return;
@@ -200,9 +218,21 @@ $('#auto-start').addEventListener('click', () => {
   if ($('#a-clean').checked) p.clean = 1;
   location.href = gameUrl(p);
 });
+$('#lash-knights').addEventListener('click', () => {
+  location.href = gameUrl({ scenario: 'lash_knights', map: 'ashlar', seed: 11, practice: 0,
+    armor: 'modern', motion: 'modern', anim: 'er', garb: 1 });
+});
 $('#quick-test').addEventListener('click', () => { location.href = gameUrl({ scenario: 'hatchet_vs_polearm', seed: (Math.random() * 1e6) | 0 }); });
 
-const ovUrl = `${location.origin}/web/overlay.html`;
+$('#custom-auto-menu').onclick = () => {
+  location.href = gameUrl({ custom: 1, auto: 1, practice: 0, bestOf: 3, armor: 'modern', garb: 1 });
+};
+for (const button of $$('[data-creator]')) button.onclick = () => { location.href = 'creator.html'; };
+if (location.hash === '#custom') location.replace('creator.html' + location.search);
+
+if (hosted) $('[data-go="scr-obs"]').hidden = true;
+$('#rankings-link').onclick = () => { location.href = hosted ? '../index.html' : '../docs/index.html'; };
+const ovUrl = new URL('./overlay.html', location.href).href;
 $('#ov-url').textContent = ovUrl;
 $('#ov-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(ovUrl); $('#ov-copy').textContent = 'Copied'; } catch { $('#ov-copy').textContent = 'Select & copy'; }

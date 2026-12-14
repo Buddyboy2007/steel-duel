@@ -6,6 +6,7 @@ import { makeRng } from '../sim/rng.js';
 import { clamp, toLocal } from '../sim/math.js';
 import { ATTACK_STYLES, ATTACK_HEIGHTS, WEAPONS, SHIELDS, BLADES, INSPIRATIONS, RANGED_IDS, SPELL_IDS, RANGED, RANGED_MIN, weaponRange, SHIELD_MATS } from '../sim/catalog.js';
 import { STANCES, stancesFor, stanceFits } from '../sim/stances.js';
+import { kitCard } from '../sim/kit-guards.js';
 import { canDrink } from '../sim/potions.js';
 
 // Fighting styles. The first six numbers are the temperament every style has; the rest are behaviour
@@ -104,7 +105,7 @@ const STANCE_TASTE = {
   fencer:  { gate: 0.55, plow: 0.5, hip: 0.5, ox: 0.4, longpoint: 0.5, hanging: 0.3, highfists: 0.5, brawler: 0.2 },
 };
 const HEAVY = new Set(['axe', 'greataxe', 'maul', 'mace', 'hatchet']);
-const POLES = new Set(['spear', 'halberd', 'staff', 'glaive', 'trident', 'pike', 'handlance']);
+const POLES = new Set(['spear', 'halberd', 'staff', 'glaive', 'trident', 'pike', 'handlance', 'scythe']);
 function stanceGearTaste(weapon, shield, id) {
   let b = 0;
   if (HEAVY.has(weapon)) b += { roof: 0.3, tail: 0.2, hip: 0.1 }[id] ?? 0;
@@ -115,8 +116,10 @@ function stanceGearTaste(weapon, shield, id) {
   return b;
 }
 
-export function createReactiveAgent({ seed = 1, name = 'Reactive', personality = 'duelist', identity = null, build = null } = {}) {
+export function createReactiveAgent({ seed = 1, name = 'Reactive', personality = 'duelist', identity = null, build = null, growth = null } = {}) {
   const P = styleOf(personality);
+  // what this AI has grown over past matches (skills.js): added on top of its style, capped at 1
+  for (const [k, d] of Object.entries(growth ?? {})) if (typeof d === 'number' && typeof P[k] === 'number') P[k] = Math.min(1, P[k] + d);
   const base = { ...P, zoneCare: 0 };   // where my temperament started, before any lessons
   const learned = {}, reviews = [];
   P.zoneCare = 0;
@@ -239,6 +242,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       whip: { horizontal_r: 0.2, diag_r: 0.2, overhead: 0.15, diag_l: 0.1, horizontal_l: 0.1, thrust: -0.6 },
       pike: { thrust: 0.4, diag_r: -0.1, diag_l: -0.1, horizontal_r: -0.15, horizontal_l: -0.15, overhead: 0.0 },
       handlance: { thrust: 0.32, diag_r: 0.05, diag_l: 0.0, horizontal_r: 0.0, horizontal_l: 0.0, overhead: 0.0 },
+      scythe: { horizontal_r: 0.25, diag_r: 0.2, horizontal_l: 0.15, diag_l: 0.1, overhead: 0.05, thrust: -0.5 },
+      chainwhip: { horizontal_r: 0.2, overhead: 0.2, diag_r: 0.15, diag_l: 0.1, horizontal_l: 0.1, thrust: -0.6 },
       unarmed: { thrust: 0.25, horizontal_r: 0.1, horizontal_l: 0.1, overhead: -0.3, diag_r: 0.0, diag_l: 0.0 },
     }[weapon.id] ?? {};
     let v = t[line.style] ?? 0;
@@ -276,8 +281,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
 
   const WEAPON_PREFS = {
     duelist: ['sword', 'hatchet', 'spear', 'axe', 'longsword', 'sabre', 'gladius', 'scimitar', 'battleaxe', 'sickle', 'warpick', 'trident', 'handlance'],
-    bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe', 'greatclub', 'greatsword', 'warhammer', 'morningstar', 'flail', 'club', 'pike'],
-    fencer: ['sword', 'spear', 'longsword', 'hatchet', 'rapier', 'sabre', 'glaive', 'whip', 'lighthammer', 'scimitar', 'pike'],
+    bruiser: ['halberd', 'maul', 'greataxe', 'mace', 'axe', 'greatclub', 'greatsword', 'warhammer', 'morningstar', 'flail', 'club', 'pike', 'scythe'],
+    fencer: ['sword', 'spear', 'longsword', 'hatchet', 'rapier', 'sabre', 'glaive', 'whip', 'lighthammer', 'scimitar', 'pike', 'chainwhip'],
   };
 
   // Pick ancestry, inspiration and loadout from the published rules and the shared gear budget.
@@ -298,6 +303,12 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     let shield = force.shield ?? 'none';
     // no weapon means no shield either: fists alone fight as MMA
     if (force.shield === undefined && w.hands === 1 && weapon !== 'unarmed') shield = (build?.shields ? build.shields[Math.floor(rng.range(0, build.shields.length)) % build.shields.length] : build?.shield) ?? P.shield ?? (P.caution >= 0.5 ? (P.footwork > 0.6 ? 'heater' : 'round') : (P.footwork > 0.6 ? 'buckler' : 'round'));
+    // A fresh shape choice, on a separate stream so the rest of this build's choices are not shifted.
+    if (force.shield === undefined && shield !== 'none') {
+      const shapeRoll = makeRng((seed ^ 0x2a0f1) >>> 0).next();
+      if ((shield === 'tower' && shapeRoll < 0.23) || (P.armorTaste === 'heavy' && shield !== 'buckler' && shapeRoll < 0.16)) shield = 'pavise';
+      else if ((shield === 'heater' && shapeRoll < 0.36) || (shield === 'round' && shapeRoll < 0.10)) shield = 'kite';
+    }
     const foeW = ctx.opponent?.force?.weapon ? WEAPONS[ctx.opponent.force.weapon] : null;
     const oppBlunt = !!foeW && (foeW.damage.blunt ?? 0) > 1;
     const W = {
@@ -318,13 +329,18 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     const slotProtW = { head: 1.4, torso: 1.2, legs: 0.8 };
     const slotMoveW = { head: 0.3, torso: 0.8, legs: 1.6 };
     // a build can wear one set in every slot whatever the budget (Grok: full netherite); forced test gear still wins
-    const armor = { ...(build?.armorSet && rules.materials[build.armorSet] ? Object.fromEntries(slots.map((sl) => [sl, build.armorSet])) : {}), ...(force.armor ?? {}) };
-    const why = {};
+    const forcedSet = force.armor?.torso ?? slots.map((sl) => force.armor?.[sl]).find(Boolean);
+    const buildSet = forcedSet ?? build?.armorSet;
+    const armor = { ...(buildSet && rules.materials[buildSet] ? Object.fromEntries(slots.map((sl) => [sl, buildSet])) : {}), ...(force.armor ?? {}) };
+    const weaponPoolSize = Math.min(build?.spread ?? 3, pool.length);
+    const why = { weaponReason: force.weapon ? null
+      : force.shield && force.shield !== 'none'
+        ? 'The weapon shortlist was filtered to one-handed gear for the chosen shield.'
+        : build ? `Picked from the ${build.name} build’s weapon shortlist (${weaponPoolSize} eligible).`
+          : `Picked from the ${P.name} style’s weapon shortlist (${weaponPoolSize} eligible).` };
     let spent = (w.cost ?? 0) + (SHIELDS[shield]?.cost ?? 0);
     for (const m of Object.values(armor)) if (m) spent += rules.materials[m]?.cost ?? 0;
-    // Armor is bought as a set: one material across the free slots, or that material with one odd piece
-    // (another material, or bare). Each corner has its own taste for each material, held across slots, so
-    // sets come out coherent and rosters still vary.
+    // Score whole armor sets, not different materials per slot.
     const share = { head: 0.15, torso: 0.55, legs: 0.30 };
     const aff = Object.fromEntries(Object.keys(rules.materials).map((id) => [id, rng.range(-0.3, 0.3)]));
     for (const [m, b] of Object.entries(build?.armor ?? {})) aff[m] = (aff[m] ?? 0) + b;   // its standing build
@@ -346,23 +362,29 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       let cost = 0, sc = bonus;
       for (const sl of free) { if (asg[sl]) cost += rules.materials[asg[sl]].cost; sc += slotScore(sl, asg[sl]); }
       if (spent + cost > budget || sc <= pickS) return;
-      if (new Set(slots.map((sl) => (sl in asg ? asg[sl] : armor[sl]) ?? 'bare')).size > 2) return;   // a forced piece is the odd one
       pick = asg; pickS = sc; pickNote = note;
     };
     if (free.length) consider(Object.fromEntries(free.map((sl) => [sl, null])), 0, 'bare');
     for (const set of mats) {
       const full = Object.fromEntries(free.map((sl) => [sl, set]));
       consider(full, free.length >= 3 ? 0.25 : 0.1, `${set} set`);
-      if (free.length < 2) continue;
-      for (const sl of free) for (const odd of [null, ...mats]) {
-        if (odd === set) continue;
-        consider({ ...full, [sl]: odd }, 0, `${set} set, ${odd ?? 'bare'} ${sl}`);
-      }
     }
     for (const sl of free) {
       armor[sl] = pick[sl];
       if (pick[sl]) spent += rules.materials[pick[sl]].cost;
       why[sl] = `${pick[sl] ?? 'bare'}: ${pickNote} (scored ${pickS.toFixed(2)})`;
+    }
+    if (free.length) {
+      const weights = {
+        light: 'The style scores mobility and stamina recovery ahead of heavier armor.',
+        balanced: 'The style weighs protection against movement and stamina recovery.',
+        heavy: 'The style gives protection and resistance to stagger more weight.',
+      };
+      const setName = pickNote.replace(/\b(\w+)\b/g, (token) => rules.materials[token]?.name ?? token);
+      why.armorReason = pickNote === 'bare' ? `Bare was the highest-scoring available option. ${weights[P.armorTaste]}`
+        : `${setName.charAt(0).toUpperCase() + setName.slice(1)} scored best. ${weights[P.armorTaste]}${oppBlunt ? ' The opposing preset also favored blunt damage.' : ''}`;
+    } else if (build?.armorSet && !Object.keys(force.armor ?? {}).length) {
+      why.armorReason = `${rules.materials[build.armorSet]?.name ?? build.armorSet} is the standing armor set for the ${build.name} build.`;
     }
     // stance: the corner's own pick when it fits this gear, else scored from temperament and weapon
     const lo = { weapon, shield };
@@ -370,7 +392,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     let stance = null;
     // a fist guard asked for with a weapon in hand falls back to the build's armed guard (Claude: plow when handed a sword)
     const armed = !force.stance && asked && !stanceFits(asked, lo) && build?.armedStance && stanceFits(build.armedStance, lo) ? build.armedStance : null;
-    if (asked && stanceFits(asked, lo)) { stance = asked; why.stance = force.stance ? `forced ${asked}` : `${asked}: the corner's own pick`; }
+    if (ctx.automaticStances) { const kit=kitCard(lo); stance=kit?.template ?? null; why.stance = `automatic: ${kit?.name ?? 'default'}`; }
+    else if (asked && stanceFits(asked, lo)) { stance = asked; why.stance = force.stance ? `forced ${asked}` : `${asked}: the corner's own pick`; }
     else if (armed) { stance = armed; why.stance = `${armed}: the corner's guard when armed`; }
     else {
       const base = P.stances ?? STANCE_TASTE[personality] ?? STANCE_TASTE.duelist;
@@ -409,7 +432,7 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     return { ancestry, inspiration, weapon, blade, element, ranged, spell, shield, shieldMat, armor, stance, _why: { personality, oppBlunt, budgetSpent: spent, inspiration: 'chosen for look only', ...why } };
   }
 
-  // One flask a round. Personality and gear tilt it; a little variety between rounds.
+  // The round's flasks. Personality, build and gear tilt them; a little variety between rounds.
   function choosePotion(ctx) {
     const lo = ctx.loadout ?? {}, W = WEAPONS[lo.weapon] ?? WEAPONS.unarmed;
     const OW = WEAPONS[ctx.opponentLoadout?.weapon] ?? WEAPONS.unarmed;
@@ -423,11 +446,19 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       ['wind', 0.55 + (W.hands === 2 ? 0.4 : 0) + P.aggression * 0.3 + (P.press ?? 0) * 0.3, W.hands === 2 ? 'a heavy weapon eats stamina' : 'more stamina to keep the pressure on'],
       ['temper', armorPieces ? 0.25 + armorPieces * 0.14 + P.caution * 0.2 : 0, `${armorPieces} armor piece${armorPieces === 1 ? '' : 's'} worth keeping whole`],
     ];
+    // A belt of ctx.flasks (3): draw one at a time. A kind already on the belt loses a little pull, so a build
+    // that leans hard on one flask carries two or three of it and a balanced one mixes.
     const last = potionLog[potionLog.length - 1];
-    const weighted = opts.map(([id, u, why]) => [[id, why], Math.max(0.01, u + (build?.flasks?.[id] ?? 0) * 0.6 - (id === last ? 0.25 : 0)) ** 3]);
-    const [id, why] = potionRng.weighted(weighted);
-    potionLog.push(id);
-    return { id, why: `${build ? build.name + ' build: ' : ''}${why}` };
+    const n = Math.max(1, ctx.flasks ?? 1), ids = [], whys = [];
+    for (let k = 0; k < n; k++) {
+      const weighted = opts.map(([id, u, why]) => [[id, why], Math.max(0.01, u + (build?.flasks?.[id] ?? 0) * 0.6
+        - (k === 0 && id === last ? 0.25 : 0) - ids.filter((x) => x === id).length * 0.3) ** 3]);
+      const [id, why] = potionRng.weighted(weighted);
+      if (!ids.includes(id)) whys.push(why);
+      ids.push(id);
+    }
+    potionLog.push(ids[0]);
+    return { id: ids[0], ids, why: `${build ? build.name + ' build: ' : ''}${whys.join('; ')}` };
   }
 
   // This round's spellbook: SPELL.book spells, picked for the matchup and my temperament, with a little variety
@@ -494,19 +525,25 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
 
   // Should I drink now? Each flask has its moment; drinking leaves me open, so only with room to spare.
   function potionMove(obs, d, stam) {
-    const me = obs.me, opp = obs.opp, p = me.potion;
-    if (!p || p.drunk || me.state !== 'idle') return null;
-    const want = canDrink(p.id, me) && {
+    const me = obs.me, opp = obs.opp;
+    if (me.state !== 'idle') return null;
+    const live = new Set((me.flasks ?? []).filter((f) => f.live).map((f) => f.id));
+    const wants = (id) => !live.has(id) && canDrink(id, me) && {
       surge: true, mending: true, temper: true,   // regen flasks only unlock when low (canDrink), so drink as soon as they do
       haste: obs.t > 0.6,
       wind: stam < 0.45,
-    }[p.id];
-    if (!want) return null;
+    }[id];
+    // the belt in order of need: an instant heal first, then the slow ones, then the rest
+    const order = ['surge', 'mending', 'temper', 'wind', 'haste'];
+    const corked = (me.flasks ?? (me.potion ? [me.potion] : [])).filter((f) => !f.drunk).map((f) => f.id);
+    const pick = order.find((id) => corked.includes(id) && wants(id));
+    if (!pick) return null;
+    const p = { id: pick };
     const oa = opp.action;
     const oppBusy = opp.state === 'down' || opp.state === 'stagger' || (oa && oa.phase === 'recovery' && oa.kind !== 'slip');
     const safe = me.rollOpen > 0 || (d > opp.reach + 0.7 && !(oa && (oa.kind === 'attack' || oa.kind === 'counter'))) || (oppBusy && d > 1.1);
     const urgent = p.id === 'surge' || p.id === 'mending';
-    if (safe) return { action: { kind: 'drink' }, intent: 'drink', reason: me.rollOpen > 0 ? 'rolled clear — quick swig' : `${p.id === 'haste' ? 'room to breathe' : 'needed now'} — uncork the flask` };
+    if (safe) return { action: { kind: 'drink', potion: p.id }, intent: 'drink', reason: me.rollOpen > 0 ? 'rolled clear — quick swig' : `${p.id === 'haste' ? 'room to breathe' : 'needed now'} — uncork the flask` };
     if (urgent) return { move: [mem.strafe * 0.6, -1], intent: 'make space', reason: 'back off far enough to drink' };
     return null;
   }
@@ -880,7 +917,8 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
     // close quarters: grapple, shove, kick, bash
     // A long weapon crowded in close has to fight its way back out: kicks, shoves, bashes, a step back.
     // A short weapon is at home here and mostly just keeps stabbing (only grapplers still go for the clinch).
-    const closeAt = R.cls === 'long' ? Math.max(P.closeRange, R.crowded) : R.cls === 'short' ? Math.min(P.closeRange, 0.8) : P.closeRange;
+    const fightsInside = R.cls === 'short' || R.cls === 'flexible';
+    const closeAt = R.cls === 'long' ? Math.max(P.closeRange, R.crowded) : fightsInside ? Math.min(P.closeRange, 0.8) : P.closeRange;
     if (heave && rng.chance(0.8)) {
       out.action = { kind: 'shove', power: true }; out.intent = 'power shove';
       out.reason = `they got inside the ${me.weapon.name.toLowerCase()} — drive them off with the haft`; return out;
@@ -897,14 +935,14 @@ export function createReactiveAgent({ seed = 1, name = 'Reactive', personality =
       ];
       if (me.shield.radius > 0) opts.push([{ kind: 'bash' }, (cb.bash ?? 0) + 0.55 + longCramp + (turtle ? 0.3 : 0), longCramp ? 'too close to swing — bash with the shield' : 'shield bash at close range']);
       const [a, why] = rng.weighted(opts.map(([a, u, why]) => [[a, why], Math.max(0.01, u) ** 2]));
-      const chance = mma ? 0.5 + P.aggression * 0.2 : R.cls === 'long' && d < R.crowded ? 0.92 : R.cls === 'short' ? (P.closeChance + P.aggression * 0.3) * 0.4 : P.closeChance + P.aggression * 0.3;
+      const chance = mma ? 0.5 + P.aggression * 0.2 : R.cls === 'long' && d < R.crowded ? 0.92 : fightsInside ? (P.closeChance + P.aggression * 0.3) * 0.4 : P.closeChance + P.aggression * 0.3;
       if (rng.chance(chance)) { out.action = a; out.intent = a.kind; out.reason = why; return out; }
       if (jammedNow) { out.move = [mem.strafe * 0.5, -1]; out.intent = 'back out'; out.reason = `no room to swing the ${wname}`; mem.lastGuard = out.guard; return out; }
     }
 
     // In range: up to the tip, and no closer than the weapon still works (short weapons work all the way in;
     // a long weapon crowded inside its range only rarely tries a haft-blow).
-    const inRange = d < myReach + 0.05 && (R.cls === 'short' || d > mySweet - 0.45) && !jammedNow && (!crowdedNow || R.cls !== 'long' || rng.chance(0.15));
+    const inRange = d < myReach + 0.05 && (fightsInside || d > mySweet - 0.45) && !jammedNow && (!crowdedNow || R.cls !== 'long' || rng.chance(0.15));
     if (inRange && stam > 0.25 + P.caution * 0.15) {
       const { line, score } = bestLine(obs);
       // Turtle-breaker from mid range: kick the shield or close for a grab

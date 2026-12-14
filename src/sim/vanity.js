@@ -43,12 +43,14 @@ export const BUILTIN_VANITY = {
     battleaxe:   [{ id: 'battleaxe.ridge', name: "Ridgeback battleaxe" }, { id: 'battleaxe.twin', name: "Twin-bit battleaxe" }],
     trident:     [{ id: 'trident.tide', name: "Tidecaller trident" }, { id: 'trident.barbed', name: "Barbed trident" }],
     whip:        [{ id: 'whip.barb', name: "Barbed lash" }, { id: 'whip.braid', name: "Braided lash" }],
+    scythe:      [{ id: 'scythe.grave', name: "Gravefield scythe" }, { id: 'scythe.harvest', name: "Harvest-moon scythe" }],
+    chainwhip:   [{ id: 'chainwhip.warden', name: "Gravewarden chain-lash" }, { id: 'chainwhip.thorn', name: "Thorn-link chain-lash" }],
     pike:        [{ id: 'pike.wall', name: "Wallbreaker pike" }, { id: 'pike.ash', name: "Ash pike" }],
     handlance:   [{ id: 'handlance.hand', name: "Hand-lance" }, { id: 'handlance.leaf', name: "Leaf-bladed lance" }],
   },
   shield: {
     buckler: [{ id: 'buckler.boss', name: 'Iron-boss buckler' }, { id: 'buckler.fist', name: 'Fist buckler' }],
-    round:   [{ id: 'round.linden', name: 'Linden round shield' }, { id: 'round.hide', name: 'Hide-faced round shield' }],
+    round:   [{ id: 'round.linden', name: 'Linden round shield' }, { id: 'round.hide', name: 'Studded round shield' }],
     heater:  [{ id: 'heater.knight', name: 'Heater shield' }, { id: 'heater.painted', name: 'Painted heater' }],
   },
 };

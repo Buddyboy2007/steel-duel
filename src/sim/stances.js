@@ -16,7 +16,7 @@ import { v, norm } from './math.js';
 import { WEAPONS, SHIELDS } from './catalog.js';
 
 const FIST = new Set(['unarmed', 'knuckles']);
-const POLE = new Set(['spear', 'halberd', 'staff', 'glaive', 'trident', 'pike', 'handlance']);
+const POLE = new Set(['spear', 'halberd', 'staff', 'glaive', 'trident', 'pike', 'handlance', 'scythe']);
 
 export const STANCES = {
   ox:      { name: 'High horn', blurb: 'hilt by the temple, point straight at the face',

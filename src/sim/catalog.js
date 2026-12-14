@@ -78,6 +78,8 @@ export const WEAPONS = {
   battleaxe:  { id: 'battleaxe', name: "Ridgeback battleaxe", category: 'axe', hands: 1, length: 0.82, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.8, windup: 0.38, recovery: 0.38, swingSpeed: 10.5, damage: { cut: 1.3, blunt: 0.5 }, armorBite: 0.6, cost: 2, look: 'battleaxe', mastery: 'topple' },
   trident:    { id: 'trident', name: "Tidecaller trident", category: 'polearm', hands: 1, length: 1.4, reachArm: 0.4, gripSpan: 0, butt: 0.4, mass: 1.8, windup: 0.32, recovery: 0.34, swingSpeed: 9, damage: { pierce: 1.15, cut: 0.2, blunt: 0.3 }, armorBite: 0.45, cost: 2, look: 'trident', mastery: 'topple' },
   whip:       { id: 'whip', name: "Barbed lash", category: 'whip', hands: 1, length: 1.5, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 0.7, windup: 0.3, recovery: 0.3, swingSpeed: 15, damage: { cut: 0.6, blunt: 0.2 }, armorBite: 0.05, cost: 1, look: 'whip', mastery: 'slow' },
+  scythe:     { id: 'scythe', name: "Gravefield scythe", category: 'polearm', hands: 2, length: 1.7, reachArm: 0.38, gripSpan: 0.55, butt: 0.25, mass: 2.4, windup: 0.45, recovery: 0.45, swingSpeed: 9, damage: { cut: 1.5, pierce: 0.4 }, armorBite: 0.35, cost: 3, look: 'scythe', mastery: 'graze' },
+  chainwhip:  { id: 'chainwhip', name: "Gravewarden chain-lash", category: 'whip', hands: 1, length: 1.65, reachArm: 0.45, gripSpan: 0, butt: 0, mass: 1.2, windup: 0.34, recovery: 0.34, swingSpeed: 13, damage: { blunt: 0.7, cut: 0.3 }, armorBite: 0.2, cost: 2, look: 'chainwhip', mastery: 'slow' },
   pike:       { id: 'pike', name: "Wallbreaker pike", category: 'polearm', hands: 2, length: 1.95, reachArm: 0.36, gripSpan: 0.6, butt: 0.2, mass: 3.2, windup: 0.46, recovery: 0.48, swingSpeed: 8, damage: { pierce: 1.35, blunt: 0.3 }, armorBite: 0.6, cost: 3, look: 'pike', mastery: 'push' },
   handlance:  { id: 'handlance', name: "Hand-lance", category: 'polearm', hands: 1, length: 1.15, reachArm: 0.42, gripSpan: 0, butt: 0.3, mass: 1.0, windup: 0.24, recovery: 0.26, swingSpeed: 11, damage: { pierce: 1.0, cut: 0.3 }, armorBite: 0.4, cost: 1, look: 'handlance', mastery: 'slow' },
 };
@@ -94,6 +96,7 @@ export const STRIKE = {
   club: [0.6, 1], greatclub: [0.65, 1], lighthammer: [0.78, 1], warhammer: [0.8, 1], warpick: [0.8, 1], morningstar: [0.78, 1],
   flail: [0.7, 1], sickle: [0.45, 1], scimitar: [0.35, 1], greatsword: [0.3, 1], glaive: [0.7, 1], battleaxe: [0.74, 1],
   trident: [0.82, 1], whip: [0.6, 1], pike: [0.86, 1], handlance: [0.8, 1],
+  scythe: [0.76, 1], chainwhip: [0.6, 1],
 };
 for (const [id, z] of Object.entries(STRIKE)) WEAPONS[id].strike = z;
 
@@ -110,8 +113,11 @@ export function sweetReach(id) {
 //          cramped inside `crowded` (slow, only the haft lands) and cannot swing at all inside `jammed`:
 //          up close a long weapon has to kick, shove or bash its way back out to its range.
 // Distances are body centre to body centre (m); bodies meet limb to limb, usually about 0.45-0.6 apart.
-export function weaponRange(id) {
+export function weaponRange(id, flexibleLashes = true) {
   const w = WEAPONS[id] ?? WEAPONS.unarmed, sweet = sweetReach(w.id);
+  if (flexibleLashes && w.category === 'whip') {
+    return { cls: 'flexible', sweet, crowded: 0, jammed: 0, quick: 1.4, close: 0.9 };
+  }
   const cls = w.length <= 0.55 ? 'short' : w.length >= 1.0 ? 'long' : 'medium';
   const r2 = (x) => Math.round(x * 100) / 100;
   return {
@@ -138,6 +144,8 @@ export const SHIELDS = {
   buckler: { id: 'buckler', name: 'Buckler',       radius: 0.17, mass: 1.0, cost: 1, look: 'round', durability: 0.7 },
   round:   { id: 'round',   name: 'Round shield',  radius: 0.40, mass: 4.0, cost: 2, look: 'round', durability: 1.0 },
   heater:  { id: 'heater',  name: 'Heater shield', radius: 0.30, mass: 3.2, cost: 2, look: 'heater', durability: 1.2 },
+  kite:    { id: 'kite',    name: 'Kite shield',   radius: 0.46, mass: 5.8, cost: 3, look: 'heater', durability: 2.2 },
+  pavise:  { id: 'pavise',  name: 'Pavise',        radius: 0.63, mass: 10.5, cost: 4, look: 'tower', durability: 4.0 },
   // knee to crown: always up (fixed), so it guards the legs and head without a raise. Heavy and slow to move with.
   tower:   { id: 'tower',   name: 'Tower shield',  radius: 0.72, mass: 12.0, cost: 4, look: 'tower', durability: 5.2, fixed: true, guardMul: 1.2 },   // guardMul: its bearer's guard moves 20% faster than the weight alone allows
 };
@@ -208,7 +216,20 @@ export const SHIELD_MATS = {
   mithril:   { id: 'mithril',   name: 'Mithril',   dur: 1.55 },
   diamond:   { id: 'diamond',   name: 'Diamond',   dur: 1.7 },
   netherite: { id: 'netherite', name: 'Netherite', dur: 2.0 },
+  steel:     { id: 'steel',     name: 'Steel',     dur: 1.0 },
+  stormsteel:{ id: 'stormsteel',name: 'Stormsteel',dur: 1.0 },
+  briar:     { id: 'briar',     name: 'Briarwood', dur: 1.0 },
 };
+
+// Versioned because replays from before the reforge need the original wear calculation.
+export const SHIELD_WEAR_REFORGED = 3;
+const REFORGED_DUR = { wood: 1, gold: 1.25, briar: 1.55, bronze: 1.8, iron: 2.3, emerald: 2.55,
+  steel: 2.8, sapphire: 3.0, ruby: 3.5, stormsteel: 3.85, mithril: 4.5, diamond: 5.5, netherite: 8.0 };
+export function shieldDurability(shape, material, version = SHIELD_WEAR_REFORGED) {
+  if (version === 2 && shape === 'tower' && material === 'netherite') return Infinity;
+  const factor = version >= 2 ? REFORGED_DUR[material] : SHIELD_MATS[material]?.dur;
+  return (SHIELDS[shape]?.durability ?? 1) * (factor ?? 1);
+}
 // what a poisoned body loses (venom weapons and the bio spell share it)
 export const POISON = { dur: 5, perSec: 0.9 };
 
@@ -343,7 +364,7 @@ export function normalizeLoadout(loadout, rules) {
   for (const slot of rules.armorSlots) armor[slot] = loadout?.armor?.[slot] ?? null;
   return {
     ancestry: loadout.ancestry ?? 'human', inspiration: loadout.inspiration ?? 'anglosaxon',
-    weapon: loadout.weapon, blade: loadout.blade ?? 'steel',
+    weapon: loadout.weapon, blade: BLADES[loadout.blade] ? loadout.blade : 'steel',
     element: loadout.weapon !== 'unarmed' && fullSet(armor, 'netherite') ? netherElement(loadout.weapon) : loadout.element === 'darkflame' ? 'none' : loadout.element ?? 'none',
     shieldMat: (loadout.shield ?? 'none') === 'none' ? 'none' : SHIELD_MATS[loadout.shieldMat] ? loadout.shieldMat : 'wood', ranged: (loadout.shield ?? 'none') !== 'none' ? 'none' : RANGED[loadout.ranged] && !RANGED[loadout.ranged].magic ? loadout.ranged : 'arrow', spell: spellOf(loadout), shield: loadout.shield ?? 'none', armor,
     stance: resolveStance(loadout.stance ?? null, { weapon: loadout.weapon, shield: loadout.shield ?? 'none' }),

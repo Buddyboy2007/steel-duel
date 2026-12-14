@@ -77,6 +77,21 @@ export function attackEndPose(weapon, a) {
   return a.style === 'thrust' ? thrustPose(weapon, a.aim, 1) : swingPose(weapon, a.style, a.aim, SWING.theta1);
 }
 
+// Simulation lash path shared by collision and the renderer. A compact, phase-shaped
+// arc keeps the tip behind the handle during preparation and releases it during the strike.
+export function lashPath(grip, tip, phase, progress, segments = 18) {
+  const release = phase === 'active' ? smooth(clamp(progress, 0, 1))
+    : phase === 'recovery' ? 1 - smooth(clamp(progress, 0, 1))
+      : phase === 'windup' ? 0.12 + 0.28 * smooth(clamp(progress, 0, 1)) : 0;
+  const dx = tip[0] - grip[0], dy = tip[1] - grip[1], dz = tip[2] - grip[2];
+  const reach = Math.hypot(dx, dy, dz) || 1;
+  const bend = Math.min(0.42, reach * 0.22) * Math.sin(Math.PI * release);
+  return Array.from({ length: segments + 1 }, (_, i) => {
+    const t = i / segments;
+    return [grip[0] + dx * t, grip[1] + dy * t + bend * Math.sin(Math.PI * t), grip[2] + dz * t];
+  });
+}
+
 // ---- stances (src/sim/stances.js) ----
 // How much of the stance shows in the weapon arm: full at the stance's rest guard, none once the
 // guard has moved ~1 guard-unit away to cover a line. Continuous, so it never pops.

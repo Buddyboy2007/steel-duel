@@ -2,8 +2,24 @@
 // and splats left on the sand where drops land. Display only: the sim decides who bleeds and how much
 // (snap.bleeding is the bleed rate); this only shows it. Normal blending, so blood reads dark, not glowing.
 import * as THREE from 'three';
+import { DROP } from './dot.js';
 
 const DROP_N = 600, SPLAT_N = 220, FLOOR = 0.006;
+
+// the stain's shape: a dense core that breaks up into speckle at the rim (white = blood)
+function stainMap() {
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), img = x.createImageData(n, n);
+  let seed = 7; const r = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296);
+  const lump = Array.from({ length: 9 }, () => [r() * 6.28, 0.06 + r() * 0.1]);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const dx = i / n - 0.5, dy = j / n - 0.5, d = Math.hypot(dx, dy) * 2, a = Math.atan2(dy, dx);
+    const edge = 0.78 + lump.reduce((s, [p, k]) => s + Math.sin(a * 3 + p) * k * 0.5, 0);
+    const v = Math.max(0, Math.min(1, (edge - d) / 0.12)) * (d > edge - 0.2 ? (r() < 0.75 ? 1 : 0.35) : 1);
+    const o = (j * n + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = v * 255; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0); return new THREE.CanvasTexture(c);
+}
 
 export class BloodFX {
   constructor(scene, rand = Math.random) {
@@ -11,7 +27,7 @@ export class BloodFX {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DROP_N * 3), 3));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(DROP_N * 3), 3));
-    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.035, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.035, map: DROP, alphaTest: 0.05, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
     this.points.frustumCulled = false; scene.add(this.points);
     this.drops = Array.from({ length: DROP_N }, () => ({ live: false, p: [0, -9, 0], v: [0, 0, 0], s: 1, c: 0 }));
     this.next = 0;
@@ -20,7 +36,10 @@ export class BloodFX {
     // ragged edge so a splat is never a perfect circle
     const pos = disc.attributes.position;
     for (let i = 1; i < pos.count; i++) { const k = 0.75 + 0.5 * Math.abs(Math.sin(i * 2.7)); pos.setX(i, pos.getX(i) * k); pos.setZ(i, pos.getZ(i) * k); }
-    this.splats = new THREE.InstancedMesh(disc, new THREE.MeshStandardMaterial({ color: '#5c0b08', roughness: 0.35, metalness: 0, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), SPLAT_N);
+    // a soaked-in stain, not a glossy disc: dark venous red, a soft ragged edge from a noise alpha map, and very little
+    // sky reflection (a glossy splat mirrored the grey overcast and read as pink-mauve petals on the sand)
+    const uv = disc.attributes.uv; for (let i = 0; i < pos.count; i++) uv.setXY(i, 0.5 + pos.getX(i) * 0.4, 0.5 + pos.getZ(i) * 0.4);
+    this.splats = new THREE.InstancedMesh(disc, new THREE.MeshStandardMaterial({ color: '#3a0603', roughness: 0.6, metalness: 0, envMapIntensity: 0.2, alphaMap: stainMap(), transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), SPLAT_N);
     this.splats.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.splats.count = 0; this.splats.receiveShadow = true; this.splats.renderOrder = 1;
     this.splats.frustumCulled = false; scene.add(this.splats);
     this.splatNext = 0; this.splatTotal = 0;

@@ -8,6 +8,10 @@
 // The sim and its hash never see any of it.
 import { WEAPONS } from '../src/sim/catalog.js';
 
+// Momentum (?momentum=1 while it is judged): the hips lead the blow and the shoulders follow, the weight rocks back
+// onto the rear foot in the windup and over the lead foot through the blow, and the trunk carries past the end of
+// the swing and settles back. Still view only: hands, weapon and feet stay exactly where the sim put them.
+import { SOULS, MOMENTUM } from './look.js';
 const smooth = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 const UPPER = ['chest', 'neck', 'head', 'shoulderL', 'shoulderR'];
 
@@ -41,7 +45,7 @@ function rotAbout(p, c, ax, an) {
 function weightOf(snap) {
   const w = WEAPONS[snap.loadout?.weapon];
   if (!w || w.id === 'unarmed' || w.id === 'knuckles') return 0.75;
-  return Math.min(1.45, 0.6 + (w.mass ?? 1.2) * 0.28 + (w.hands === 2 ? 0.15 : 0));
+  return Math.min(SOULS ? 1.7 : 1.45, (0.6 + (w.mass ?? 1.2) * 0.28 + (w.hands === 2 ? 0.15 : 0)) * (SOULS ? 1.18 : 1));
 }
 
 // Every weapon family moves the body its own way (inspired by the per-weapon move sets of the big
@@ -82,17 +86,31 @@ function attackCurve(snap) {
     // Keep the held beat and follow-through distinct for heavy heads vs long thrusts.
     const weapon = WEAPONS[snap.loadout?.weapon];
     const heavy = over || ['axe', 'mace', 'flail'].includes(weapon?.category);
-    const load = { twist: -coil * feint, sink: (over ? -0.02 : 0.06) * feint, lunge: -0.08 * feint, lift: up * feint, pitch: -fold * 0.35 * feint };
-    const follow = { twist: drive, sink: (over ? 0.16 : 0.1) * F.sink, lunge: reach * 0.76, lift: 0, pitch: fold };
-    const zero = { twist: 0, sink: 0, lunge: 0, lift: 0, pitch: 0 };
+    const load = { twist: -coil * feint, sink: (over ? -0.02 : 0.06) * feint, lunge: -0.08 * feint, lift: up * feint, pitch: -fold * 0.35 * feint, hip: -coil * 0.45 * feint, shift: -0.07 * feint };
+    const follow = { twist: drive, sink: (over ? 0.16 : 0.1) * F.sink, lunge: reach * 0.76, lift: 0, pitch: fold, hip: drive * 0.7, shift: 0.09 };
+    const zero = { twist: 0, sink: 0, lunge: 0, lift: 0, pitch: 0, hip: 0, shift: 0 };
     const blend = (a, b, t) => Object.fromEntries(Object.keys(a).map(key => [key, a[key] + (b[key] - a[key]) * t]));
     if (a.phase === 'windup') return blend(zero, load, smooth(k / (heavy ? 0.78 : 0.93)));
     if (a.phase === 'active') {
       const e = smooth(k), curve = blend(load, follow, e);
       curve.sink += dip * 0.6 * (Math.sin(Math.PI * k) ** 2) * feint;
+      if (MOMENTUM) {
+        // the hips fire first and the weight crosses early; the shoulders are dragged round after them
+        curve.hip = load.hip + (follow.hip - load.hip) * smooth(k * 1.7);
+        curve.shift = load.shift + (follow.shift - load.shift) * smooth(k * 1.5);
+        curve.twist = load.twist + (follow.twist - load.twist) * smooth(k ** 1.25);
+      }
       return curve;
     }
-    if (a.phase === 'recovery') return blend(follow, zero, smooth(k ** (heavy ? 1.35 : thrust ? 0.85 : 1)));
+    if (a.phase === 'recovery') {
+      const c = blend(follow, zero, smooth(k ** (heavy ? 1.35 : thrust ? 0.85 : 1)));
+      if (MOMENTUM) {
+        // follow-through: the trunk's momentum carries it on past the end of the arc before it is reined back in
+        const over = Math.sin(Math.PI * Math.min(1, k / 0.45)) * (heavy ? 0.3 : 0.18) * feint;
+        c.twist += drive * over; c.pitch += fold * over * 0.6; c.hip += follow.hip * over * 0.4;
+      }
+      return c;
+    }
   }
   if (a.kind === 'bash' || a.kind === 'shove' || a.kind === 'kick' || a.kind === 'punch') {
     const s = a.phase === 'windup' ? -0.3 * smooth(k) : a.phase === 'active' ? -0.3 + 0.55 * smooth(k) : 0.25 * (1 - smooth(k));
@@ -117,6 +135,14 @@ function guardCurve(snap) {
   const shielded = snap.loadout?.shield && snap.loadout.shield !== 'none' && !snap.shieldBroken;
   const up = shielded ? smooth(snap.shieldRaise ?? 0) : 0.5;
   w *= up;
+  if (SOULS) {
+    // look=souls: a bladed, forward-leaning guard. Shield up: the trunk folds in behind it and the shield shoulder
+    // leads; no shield: the weapon side turns back and the weight sits low. A slow breath rides it while it holds.
+    const t = snap.state === 'idle' ? (snap.stateT ?? 0) : 0, breath = Math.sin(t * 2.3) * 0.012 * w;
+    const pole = !shielded && WEAPONS[snap.loadout?.weapon]?.category === 'polearm';
+    return shielded ? { twist: 0.36 * w, sink: 0.12 * w + breath * 0.5, lunge: 0.03 * w, lift: breath, pitch: 0.26 * w }
+      : { twist: (pole ? 0.3 : 0.22) * w, sink: 0.11 * w + breath * 0.5, lunge: 0, lift: breath, pitch: (pole ? 0.12 : 0.2) * w };
+  }
   if (!shielded && WEAPONS[snap.loadout?.weapon]?.category === 'polearm')
     return { twist: 0.18 * w, sink: 0.105 * w, lunge: 0, lift: 0, pitch: 0.04 * w };
   return shielded ? { twist: 0.28 * w, sink: 0.09 * w, lunge: 0.02 * w, lift: 0, pitch: 0.16 * w }
@@ -126,13 +152,18 @@ function guardCurve(snap) {
 // Stagger (parried, recoiling, guard broken): the trunk arches back off the hips and reels, then gathers itself.
 function staggerCurve(snap) {
   if (snap.state !== 'stagger') return null;
-  const t = snap.stateT ?? 0, e = smooth(t / 0.08) * Math.exp(-t * 2.2);
+  const t = snap.stateT ?? 0;
+  if (SOULS) {   // look=souls: a deeper, slower reel; the knees give and the trunk sags before it gathers
+    const e = smooth(t / 0.1) * Math.exp(-t * 1.5);
+    return { twist: Math.sin(t * 7) * 0.3 * e, sink: 0.15 * e, lunge: -0.2 * e, lift: 0.01 * e, pitch: -0.5 * e + 0.18 * smooth((t - 0.25) / 0.3) * e };
+  }
+  const e = smooth(t / 0.08) * Math.exp(-t * 2.2);
   return { twist: Math.sin(t * 11) * 0.25 * e, sink: 0.08 * e, lunge: -0.12 * e, lift: 0.02 * e, pitch: -0.42 * e };
 }
 
 const addCurves = (...cs) => {
   const xs = cs.filter(Boolean); if (!xs.length) return null;
-  const o = { twist: 0, sink: 0, lunge: 0, lift: 0, pitch: 0 };
+  const o = { twist: 0, sink: 0, lunge: 0, lift: 0, pitch: 0, hip: 0, shift: 0 };
   for (const c of xs) for (const k in o) o[k] += c[k] ?? 0;
   return o;
 };
@@ -142,12 +173,12 @@ export class Heft {
   // a blow landed on fighter c: dir is the horizontal direction it was travelling (attacker toward c)
   struck(c, dir, damage, held) {
     const l = Math.hypot(dir[0], dir[1]) || 1;
-    const amt = Math.min(1, 0.25 + (damage ?? 10) / 30) * (held ? 0.55 : 1);
+    const amt = SOULS ? Math.min(1.35, 0.35 + (damage ?? 10) / 22) * (held ? 0.6 : 1) : Math.min(1, 0.25 + (damage ?? 10) / 30) * (held ? 0.55 : 1);
     const r = this.rec[c];
     this.rec[c] = { d: [dir[0] / l, dir[1] / l], amt: Math.max(amt, r && r.t < 0.15 ? r.amt : 0), t: 0 };
   }
   // dt in sim seconds (frozen by hitstop, slowed in slow motion)
-  update(dt) { for (const c in this.rec) { const r = this.rec[c]; if (r) { r.t += dt; if (r.t > 0.8) this.rec[c] = null; } } }
+  update(dt) { for (const c in this.rec) { const r = this.rec[c]; if (r) { r.t += dt; if (r.t > (SOULS ? 1.2 : 0.8)) this.rec[c] = null; } } }
 
   apply(c, pose, snap) {
     try { return this.applyRaw(c, pose, snap); } catch (err) { console.error('heft', err); return pose; }   // cosmetic: never stall a frame
@@ -155,7 +186,7 @@ export class Heft {
   applyRaw(c, pose, snap) {
     if (!pose?.joints || pose.rag || snap.state === 'down' || snap.state === 'dead' || snap.state === 'clinch') return pose;
     const atk = attackCurve(snap), r = this.rec[c];
-    const cv = addCurves(atk && { ...atk, ...['twist', 'sink', 'lunge', 'lift', 'pitch'].reduce((o, k) => (o[k] = atk[k] * weightOf(snap), o), {}) }, guardCurve(snap), staggerCurve(snap));
+    const cv = addCurves(atk && { ...atk, ...['twist', 'sink', 'lunge', 'lift', 'pitch', 'hip', 'shift'].reduce((o, k) => (o[k] = (atk[k] ?? 0) * weightOf(snap), o), {}) }, guardCurve(snap), staggerCurve(snap));
     if (!cv && !r) return pose;
     const J0 = pose.joints;
     const fwd = [Math.sin(snap.yaw), 0, Math.cos(snap.yaw)], right = [fwd[2], 0, -fwd[0]];
@@ -173,6 +204,13 @@ export class Heft {
         const tw = cv.twist * w, sink = cv.sink * w, lunge = cv.lunge * w, lift = cv.lift * w, pitch = cv.pitch * w;
         // trunk turns about the spine; the shoulders swing round with it and the chest leans into the blow
         for (const k of UPPER) J[k] = yawAbout(J[k], pel, -tw);
+        if (MOMENTUM) {
+          // the hips turn under it (feet planted, knees re-solve) and the weight rocks between the feet:
+          // + shift is over the lead (left) foot
+          const hip = (cv.hip ?? 0) * w, sh = (cv.shift ?? 0) * w;
+          for (const k of ['hipL', 'hipR']) J[k] = yawAbout(J[k], pel, -hip);
+          for (const k of ['pelvis', 'hipL', 'hipR', ...UPPER]) J[k] = [J[k][0] - right[0] * sh, J[k][1] - Math.abs(sh) * 0.15, J[k][2] - right[2] * sh];
+        }
         // the whole body drops into the knees and travels into the blow (hips half as far as the trunk) ...
         for (const k of ['pelvis', 'chest', 'neck', 'head', 'shoulderL', 'shoulderR', 'hipL', 'hipR']) {
           const t = 0.5;
@@ -200,14 +238,17 @@ export class Heft {
     }
     if (r) {
       // a fast snap back then a slower spring home; the head whips furthest
-      const e = r.t < 0.07 ? smooth(r.t / 0.07) : Math.exp(-(r.t - 0.07) * 6) * Math.cos((r.t - 0.07) * 9);
+      // look=souls: the blow lands deeper and the body is slow to come back from it (a sag, not a bounce)
+      const e = SOULS ? (r.t < 0.09 ? smooth(r.t / 0.09) : Math.exp(-(r.t - 0.09) * 3.2) * Math.cos((r.t - 0.09) * 4.5))
+        : r.t < 0.07 ? smooth(r.t / 0.07) : Math.exp(-(r.t - 0.07) * 6) * Math.cos((r.t - 0.07) * 9);
       const m = r.amt * e;
       const d = [r.d[0], 0, r.d[1]];
       // the trunk is knocked back over the hips along the blow, and the head whips back further on the neck
       const ax = [d[2], 0, -d[0]], arms = ['elbowL', 'elbowR', 'handL', 'handR'];
       for (const k of [...UPPER, ...arms]) J[k] = rotAbout(J[k], J.pelvis, ax, m * 0.42);
       J.head = rotAbout(J.head, J.neck, ax, m * 0.45);
-      for (const k of ['pelvis', 'hipL', 'hipR', ...UPPER, ...arms]) J[k] = [J[k][0] + d[0] * m * 0.06, J[k][1] - Math.abs(m) * 0.03, J[k][2] + d[2] * m * 0.06];
+      const push = SOULS ? 0.1 : 0.06, drop = SOULS ? 0.08 : 0.03;   // souls: driven back and down into the knees
+      for (const k of ['pelvis', 'hipL', 'hipR', ...UPPER, ...arms]) J[k] = [J[k][0] + d[0] * m * push, J[k][1] - Math.abs(m) * drop, J[k][2] + d[2] * m * push];
       // the struck side twists away from the blow
       const side = d[0] * right[0] + d[2] * right[2];
       for (const k of UPPER) J[k] = yawAbout(J[k], J.pelvis, side * m * 0.35);

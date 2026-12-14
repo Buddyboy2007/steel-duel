@@ -2,9 +2,9 @@
 // Same seed + same loadouts + same control stream => bit-identical fight.
 import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawTo, segSegDist, pointSegDist, cross, toLocal, round } from './math.js';
 import { makeRng } from './rng.js';
-import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, SPELL_IDS, spellOf, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, isReachy, LIGHTEST_WEAPON, SHIELD_MATS, MASTERIES } from './catalog.js';
+import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, SPELL_IDS, spellOf, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, isReachy, LIGHTEST_WEAPON, shieldDurability, SHIELD_WEAR_REFORGED, MASTERIES } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS, canDrink } from './potions.js';
-import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc } from './pose.js';
+import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc, lashPath } from './pose.js';
 import { dirToWorld } from './math.js';
 import { sanitizeOutcome, sanitizeProfile } from '../rules/contract.js';
 
@@ -61,6 +61,7 @@ export function quantizeControl(c) {
       }
     }
     if (a.kind === 'shove' && a.power) act.power = true;
+    if (a.kind === 'drink' && POTIONS[a.potion]) act.potion = a.potion;   // which flask off the belt (else the first that can be drunk)
     if (a.kind === 'shoot' && a.magic) { act.magic = true; if (SPELL_IDS.includes(a.spell)) act.spell = a.spell; }   // a spell from this round's book
     if (a.kind === 'evade' || a.kind === 'roll' || a.kind === 'slip') act.dir = [round(q(a.dir?.[0], 0.05), 100), round(q(a.dir?.[1] ?? -1, 0.05), 100)];
     out.action = act;
@@ -229,11 +230,12 @@ export function offHandFree(weapon) { return weapon.hands !== 2 && weapon.id !==
 
 export class World {
   // collision: test-only knobs for the swept shield/weapon/body test (defaults are what matches use).
-  // potions: { red: id|null, blue: id|null }, the flask each corner carries this round (potions.js).
+  // potions: { red: ids|id|null, blue: … }, the flasks each corner carries this round (potions.js; FLASKS of
+  // them, kinds may repeat). A bare id is one flask (recordings from before the belt).
   constructor({ seed, rules, red, blue, collision = {}, options = {}, potions = {}, spells = {} }) {
     // shieldBreak: ON by default (shield blocks cost the shield, not stamina); a match may turn it off.
     // Armor wears out per piece; both come back whole next round.
-    this.options = { shieldBreak: true, ...options };
+    this.options = { flexibleLashes: true, shieldBreak: true, ...options };
     this.collision = { sweepStep: SWEEP_STEP, sweepMin: 4, sweepMax: 48, ...collision };
     this.seed = seed >>> 0;
     this.rules = rules;
@@ -247,8 +249,9 @@ export class World {
     const r = normalizeLoadout(red, rules), b = normalizeLoadout(blue, rules);
     this.fighters = [makeFighter('red', r, rules, v(0, 0, -2.2), 0), makeFighter('blue', b, rules, v(0, 0, 2.2), Math.PI)];
     for (const f of this.fighters) {
-      const id = potions[f.id];
-      f.potion = POTIONS[id] ? { id, drunk: false, at: -1, until: -1 } : null;
+      const ids = [].concat(potions[f.id] ?? []).filter((id) => POTIONS[id]);
+      f.flasks = ids.map((id) => ({ id, drunk: false, at: -1, until: -1 }));
+      f.potion = f.flasks[0] ?? null;   // the headline flask: live one, else next corked, else the last drunk
       // this round's spellbook (picked before the bell); old replays fall back to the loadout's single spell
       const book = (spells[f.id] ?? []).filter((s) => SPELL_IDS.includes(s));
       f.spells = book.length ? book.slice(0, SPELL.book) : [spellOf(f.loadout)];
@@ -293,7 +296,7 @@ export class World {
     }
     if (kind === 'attack' || kind === 'counter' || kind === 'feint') {
       const styleMul = { overhead: 1.12, thrust: 0.9, horizontal_r: 1.0, horizontal_l: 1.05, diag_r: 1.0, diag_l: 1.04 }[style] ?? 1;
-      const R = weaponRange(weapon.id);
+      const R = weaponRange(weapon.id, this.options.flexibleLashes);
       const quick = R.quick * (d < R.close ? 1.15 : 1);
       const cramp = d < R.crowded ? (R.cls === 'long' ? 1.55 : 1.2) : 1;
       let windup = weapon.windup * styleMul * cramp / (m * quick);
@@ -316,7 +319,7 @@ export class World {
       attack: true, feint: true, evade: true, slip: true, roll: true, kick: true, shove: true, grapple: true,
       counter: this.t <= f.counterUntil && f.loadout.shield !== 'tower',   // a tower is for turtling: no counter-strikes behind it
       bash: SHIELDS[f.loadout.shield].radius > 0 && !f.shieldBroken && f.shieldRaise >= 0.6,
-      drink: !!f.potion && !f.potion.drunk && canDrink(f.potion.id, f),
+      drink: !!this.nextFlask(f, req.potion),
       // the arm that held the shield is free: a one-hander can throw a jab with it
       punch: !!f.shieldBroken && offHandFree(weapon),
       // a shield OR a ranged weapon, never both: the ranged pick at long range. Spells: anyone, any page of this
@@ -327,7 +330,7 @@ export class World {
     }[kind];
     if (!legal) return false;
     const d = len(sub(opp.pos, f.pos));
-    const R = weaponRange(weapon.id);
+    const R = weaponRange(weapon.id, this.options.flexibleLashes);
     // Power shove: a long weapon's haft driven two-handed into a foe who got inside, once every 20 s.
     const power = kind === 'shove' && !!req.power;
     if (power && (R.cls !== 'long' || d > R.crowded + 0.15 || this.t < (f.heaveReadyAt ?? 0))) return false;
@@ -358,6 +361,7 @@ export class World {
     };
     if (kind === 'attack' || kind === 'counter' || kind === 'feint') {
       a.style = req.style; a.height = req.height; a.aim = aimDir(req.height, d);
+      if (weapon.category === 'whip') a.lashMotion = d < .95 ? 'lashFlick' : d > 1.55 ? 'lashReach' : 'lashSweep';
       if (kind === 'feint') { a.feintAt = req.at; a.then = req.then ?? null; }
       if (d < R.crowded) a.cramped = R.cls;     // crowded: slow, and a long weapon only lands its haft
       if (R.cls === 'short' && d < R.close) a.close = true;
@@ -384,7 +388,7 @@ export class World {
     else if (kind === 'slip') st.slips = (st.slips ?? 0) + 1;
     else if (kind === 'roll') st.rolls++;
     else if (kind === 'shoot') { st.shots = (st.shots ?? 0) + 1; if (req.magic) st.spells = (st.spells ?? 0) + 1; }
-    if (kind === 'drink') a.potion = f.potion.id;
+    if (kind === 'drink') { const fl = this.nextFlask(f, req.potion); a.potion = fl.id; a.flask = f.flasks.indexOf(fl); }
     if (kind === 'shoot') { a.ranged = f.shotKind; if (req.magic) a.magic = true; }
     const what = a.style ? `${kind} ${a.style.replace('_', ' ')} ${a.height}` : kind;
     this.log('action', f, { kind, style: a.style ?? null, height: a.height ?? null, feint: kind === 'feint', fromRoll: !!opening, power }, `${f.id} starts ${power ? 'a power shove with the haft' : what}${kind === 'feint' ? ' (feint)' : ''}${opening ? ' out of the roll' : ''}`);
@@ -394,10 +398,20 @@ export class World {
   invulnerable(f) { return f.state === 'action' && f.action.kind === 'roll' && f.action.phase !== 'recovery'; }
 
   // ---- potions ---------------------------------------------------------------------
-  potionLive(f) { return f.potion?.drunk && this.t < f.potion.until ? POTIONS[f.potion.id] : null; }
-  // potion and frost chill multiply together
+  // the corked flask a drink would open: the one asked for if it can be drunk, else the first that can
+  nextFlask(f, want) {
+    const ok = (p) => !p.drunk && canDrink(p.id, f);
+    return (want && f.flasks?.find((p) => p.id === want && ok(p))) || f.flasks?.find(ok) || null;
+  }
+  liveFlasks(f) { return (f.flasks ?? []).filter((p) => p.drunk && this.t < p.until); }
+  potionLive(f) { const l = this.liveFlasks(f); return l.length ? POTIONS[l[l.length - 1].id] : null; }
+  headFlask(f) {
+    const fl = f.flasks ?? [], live = this.liveFlasks(f);
+    return live[live.length - 1] ?? fl.find((p) => !p.drunk) ?? fl[fl.length - 1] ?? null;
+  }
+  // every live flask and frost chill multiply together
   potionMul(f, key) {
-    return (this.potionLive(f)?.[key] ?? 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1)
+    return this.liveFlasks(f).reduce((m, p) => m * (POTIONS[p.id][key] ?? 1), 1) * (this.t < (f.chillUntil ?? -1) ? ELEMENTS.frost[key] ?? 1 : 1)
       * (key === 'moveMul' && this.t < (f.hobbleUntil ?? -1) ? MMA.hobble.moveMul : 1)
       * (key === 'moveMul' && this.t < (f.rootUntil ?? -1) ? 0 : 1)
       * (key === 'moveMul' && this.t < (f.slowUntil ?? -1) ? MASTERIES.slow.moveMul : 1);   // a cudgel or lash dragged at the legs   // vines (or ice) hold the feet fast   // legs kicked out from under them
@@ -753,19 +767,24 @@ export class World {
     // 'bleed' (arrow) needs nothing extra: a pierce to flesh already opens a wound
   }
 
-  drink(f) {
-    const p = POTIONS[f.potion.id];
-    f.potion.drunk = true; f.potion.at = this.t; f.potion.until = this.t + p.dur;
+  drink(f, i) {
+    const fl = f.flasks[i] ?? this.nextFlask(f);
+    if (!fl || fl.drunk) return;
+    const p = POTIONS[fl.id];
+    fl.drunk = true; fl.at = this.t; fl.until = this.t + p.dur;
+    f.potion = this.headFlask(f);
     if (p.vitNow) f.vitality = Math.min(100, f.vitality + p.vitNow);
     this.log('potion', f, { potion: p.id, effect: p.effect, dur: p.dur }, `${f.id} drinks the ${p.name.toLowerCase()} (${p.effect.toLowerCase()})`);
   }
 
   potionTick(f) {
-    const p = this.potionLive(f);
-    if (!p) {
-      if (f.potion?.drunk && !f.potion.ended && POTIONS[f.potion.id].dur > 0) { f.potion.ended = true; this.log('potion_end', f, { potion: f.potion.id }, `${f.id}'s ${POTIONS[f.potion.id].effect.toLowerCase()} wears off`); }
-      return;
+    for (const fl of f.flasks ?? []) if (fl.drunk && !fl.ended && this.t >= fl.until && POTIONS[fl.id].dur > 0) {
+      fl.ended = true; this.log('potion_end', f, { potion: fl.id }, `${f.id}'s ${POTIONS[fl.id].effect.toLowerCase()} wears off`);
     }
+    if (f.flasks?.length) f.potion = this.headFlask(f);
+    for (const fl of this.liveFlasks(f)) this.flaskTick(f, POTIONS[fl.id]);
+  }
+  flaskTick(f, p) {
     if (p.vitPerSec) f.vitality = Math.min(100, f.vitality + p.vitPerSec * DT);
     if (p.stamPerSec) f.stamina = Math.min(f.profile.staminaMax, f.stamina + p.stamPerSec * DT);
     if (p.armorPerSec) for (const slot of Object.keys(f.armorCondition)) {
@@ -823,7 +842,8 @@ export class World {
       if (before > 0 && def.armorCondition[slot] === 0) this.log('armor_break', def, { slot }, `${def.id}'s ${slot} armor gives way`);
     }
     if (this.options.shieldBreak && o.shieldWear > 0 && !def.shieldBroken && im.blockedBy === 'shield') {
-      def.shieldCondition = Math.max(0, def.shieldCondition - o.shieldWear / ((SHIELDS[def.loadout.shield].durability ?? 1) * (SHIELD_MATS[def.loadout.shieldMat]?.dur ?? 1)));
+      const durability = shieldDurability(def.loadout.shield, def.loadout.shieldMat, this.options.shieldWearVersion ?? SHIELD_WEAR_REFORGED);
+      def.shieldCondition = Math.max(0, def.shieldCondition - o.shieldWear / durability);
       if (def.shieldCondition === 0) {
         def.shieldBroken = true;
         this.log('shield_break', def, {}, `${def.id}'s shield splinters and falls away`);
@@ -933,7 +953,7 @@ export class World {
     let best = null;
     const consider = (p) => {
       const r = radialOf(p);
-      if (r <= R && (!best || len(sub(p, grip)) < best.dist)) best = { dist: len(sub(p, grip)), ratio: Math.min(1, r / S.radius) };
+      if (r <= R && (!best || len(sub(p, grip)) < best.dist)) best = { dist: len(sub(p, grip)), ratio: Math.min(1, r / S.radius), point: p };
     };
     const da = dot(n, sub(seg[0], c)), db = dot(n, sub(seg[1], c));
     if (da * db <= 0 && Math.abs(da - db) > 1e-9) consider(lerp(seg[0], seg[1], da / (da - db)));
@@ -954,12 +974,17 @@ export class World {
     const weapon = WEAPONS[att.loadout.weapon];
     const cur = poseA.weapon;
     const prev = att.prevWeapon ?? cur;
+    const lash = this.options.flexibleLashes && weapon.category === 'whip';
     const defGuarding = def.state === 'idle' || (def.state === 'action' && (def.action.kind === 'evade'));
     const defHasWeapon = WEAPONS[def.loadout.weapon].id !== 'unarmed';
     const shCur = poseD.shield && poseD.shield.active ? poseD.shield : null;
     const shPrev = def.prevShield && shCur ? def.prevShield : shCur;
     // substeps scale with how far the blade (and the shield) moved this tick
-    const travel = Math.max(len(sub(cur.b, prev.b)), len(sub(cur.a, prev.a)) * 0.5) + (shCur && shPrev ? len(sub(shCur.center, shPrev.center)) : 0);
+    const lashNow = lash ? lashPath(cur.grip, cur.b, a.phase, a.t / Math.max(a.dur, DT)) : null;
+    const lashBefore = lash ? (att.prevLash ?? lashPath(prev.grip, prev.b, a.phase, a.t / Math.max(a.dur, DT))) : null;
+    const travel = Math.max(len(sub(cur.b, prev.b)), len(sub(cur.a, prev.a)) * 0.5,
+      lash && lashBefore ? Math.max(...lashNow.map((p, j) => len(sub(p, lashBefore[j])))) : 0)
+      + (shCur && shPrev ? len(sub(shCur.center, shPrev.center)) : 0);
     const cs = this.collision;
     const N = Math.min(cs.sweepMax, Math.max(cs.sweepMin, Math.ceil(travel / cs.sweepStep)));
     const strike = (w, k) => {
@@ -971,32 +996,46 @@ export class World {
     for (let i = 0; i <= N; i++) {
       const k = i / N;
       const { sa, sb, gr } = strike({ prev, cur }, k);
-      const seg = [sa, sb];
+      const path = lash ? lashPath(gr, sb, a.phase, a.t / Math.max(a.dur, DT)) : [sa, sb];
+      const oldPath = lash ? lashBefore.map((p, j) => lerp(p, lashNow[j], k)) : null;
+      const seg = lash ? [path[0], path[1]] : [sa, sb];
       const cands = [];
       if (shCur) {
         const S = { center: lerp(shPrev.center, shCur.center, k), normal: norm(lerp(shPrev.normal, shCur.normal, k)), radius: shCur.radius };
-        const hit = this.shieldContact(att, gr, lastSeg, seg, S);
-        if (hit && hit.ratio <= GLANCE_RATIO) cands.push({ type: 'shield', dist: hit.dist - 0.02, ratio: hit.ratio });  // front-most surface wins ties
+        let hit = lash ? null : this.shieldContact(att, gr, lastSeg, seg, S);
+        if (lash) for (let j = 0; j < path.length - 1; j++) {
+          const part = this.shieldContact(att, gr, oldPath ? [oldPath[j], oldPath[j+1]] : null, [path[j], path[j+1]], S);
+          if (part && (!hit || part.dist < hit.dist)) hit = part;
+        }
+        if (hit && hit.ratio <= GLANCE_RATIO) cands.push({ type: 'shield', dist: hit.dist - 0.02, ratio: hit.ratio, point: hit.point });  // front-most surface wins ties
         // The outer rim only catches the blade. If the swing then carries on to the body the rim turns
         // it into a glancing contact; if it carries on into the shield's face it is a full block.
-        else if (hit && (!a.rimCatch || hit.ratio < a.rimCatch.ratio)) a.rimCatch = { ratio: hit.ratio, tick: this.tick };
+        else if (hit && (!a.rimCatch || hit.ratio < a.rimCatch.ratio)) a.rimCatch = { ratio: hit.ratio, tick: this.tick, point: hit.point };
       }
       if (defGuarding && defHasWeapon) {
         const dw = poseD.weapon;
         const r = segSegDist(sa, sb, dw.a, dw.b);
         if (r.d < 0.07) cands.push({ type: 'weapon', dist: len(sub(lerp(sa, sb, r.s), gr)) });
       }
-      let zone = null, zoneDist = Infinity, bestPen = Infinity;
+      let zone = null, zoneDist = Infinity, bestPen = Infinity, bodyPoint = null;
       for (const c of poseD.caps) {
-        const r = segSegDist(sa, sb, c.a, c.b);
-        const pen = r.d - c.r - 0.02;
-        if (pen < 0 && pen < bestPen) { bestPen = pen; zone = c.zone; zoneDist = len(sub(lerp(sa, sb, r.s), gr)); }
+        const parts = lash ? path.slice(0, -1).map((p, j) => ({ ...segSegDist(p, path[j+1], c.a, c.b), j })) : [segSegDist(sa, sb, c.a, c.b)];
+        for (const r of parts) {
+          const pen = r.d - c.r - (lash ? 0.035 : 0.02);
+          if (pen < 0 && pen < bestPen) {
+            bestPen = pen;
+            zone = c.zone;
+            if (lash) bodyPoint = lerp(path[r.j], path[r.j + 1], r.s);
+            zoneDist = lash ? (r.j + r.s) * len(sub(path.at(-1), path[0])) / (path.length - 1)
+              : len(sub(lerp(sa, sb, r.s), gr));
+          }
+        }
       }
       if (zone) {
         // where on the weapon it landed: 0 at the hand, 1 at the tip (the strike zone is WEAPONS[].strike)
         const bladeLen = Math.max(1e-6, len(sub(sb, gr)));
         const frac = weapon.id === 'unarmed' ? 1 : Math.min(1, zoneDist / bladeLen);
-        cands.push({ type: 'body', dist: zoneDist, zone, frac });
+        cands.push({ type: 'body', dist: zoneDist, zone, frac, point: bodyPoint });
       }
       lastSeg = seg;
       if (!cands.length) continue;
@@ -1011,9 +1050,10 @@ export class World {
       // Inside the striking zone the hit lands at full speed with the weapon's edge, point or head.
       // Nearer the hand it is the haft or the forte: a slow, blunt knock (the spacing lesson).
       // A long weapon swung while crowded only ever lands its haft, whatever part of it touches.
-      const haft = !!hitZone && !this.punishing(att, def) && ((first.frac ?? 1) < (weapon.strike?.[0] ?? 0) || a.cramped === 'long');
+      const strikeStart = this.options.flexibleLashes && weapon.category === 'whip' ? 0.12 : weapon.strike?.[0] ?? 0;
+      const haft = !!hitZone && !this.punishing(att, def) && ((first.frac ?? 1) < strikeStart || a.cramped === 'long');
       const crampMul = a.cramped === 'long' ? 0.7 : a.cramped ? 0.8 : 1;
-      const speed = (len(sub(cur.b, prev.b)) / DT) * crampMul * (haft ? 0.45 * Math.max(0.3, Math.min(1, first.frac / Math.max(0.01, weapon.strike[0]))) : 1);
+      const speed = (lash ? Math.max(...path.map((p,j)=>j ? len(sub(p,path[j-1])) / DT : 0)) : len(sub(cur.b, prev.b)) / DT) * crampMul * (haft ? 0.45 * Math.max(0.3, Math.min(1, first.frac / Math.max(0.01, strikeStart))) : 1);
       const parry = blockedBy !== 'none' && this.isParry(def, att);
       const style = a.style;
       a.contact = true;
@@ -1022,8 +1062,9 @@ export class World {
         if (this.mmaDodge(def, att, hitZone === 'head' ? 'high' : `${style.replace('_', ' ')}`)) { a.dodged = true; return true; }   // swing carries on through empty air
       }
       // where along the blade it happened (for the viewer's sparks; never read by the rules)
-      const bd = norm(sub(sb, sa)), cd = first.dist + (first.type === 'shield' ? 0.02 : 0);
-      const contactPoint = [0, 1, 2].map((q) => round(gr[q] + bd[q] * cd, 100));
+      const point = lash ? rim?.point ?? first.point : null;
+      const contactPoint = point ? point.map(value => round(value, 100))
+        : [0, 1, 2].map((q) => round(gr[q] + norm(sub(sb, sa))[q] * (first.dist + (first.type === 'shield' ? 0.02 : 0)), 100));
       const shieldState = def.shieldBroken ? 'broken' : def.shieldRaise >= 0.99 ? 'raised' : def.shieldRaise <= 0.01 ? 'lowered' : 'moving';
       this.impact(att, def, 'weapon', {
         weapon: bladeOf(weapon, att.loadout.blade), style, zone: hitZone, damageType: hitZone ? (haft ? 'blunt' : damageTypeFor(weapon, style)) : 'none', speed, blockedBy, parry, haft,
@@ -1372,7 +1413,7 @@ export class World {
       if (a.t >= a.dur) {
         if (a.phase === 'windup') { a.phase = 'active'; a.t = 0; a.dur = a.durs.active; if (a.kind === 'shoot') this.fire(f); }
         else if (a.phase === 'active') {
-          if (a.kind === 'drink') this.drink(f);
+          if (a.kind === 'drink') this.drink(f, a.flask);
           else if (a.kind === 'shoot') { /* the shot left at the start of the active phase */ }
           else if (a.kind === 'roll') f.rollOpenUntil = this.t + a.durs.recovery + ROLL_OPENING;
           else if (!a.contact && a.kind !== 'evade' && !a.mma && (a.kind === 'attack' || a.kind === 'counter') && this.punishing(f, this.other(f))
@@ -1476,7 +1517,13 @@ export class World {
     // keep blade positions for swept collision next tick
     settleOverlaps(fs, fs.map((f) => computePose(f)));
     const after = fs.map((f) => computePose(f));
-    fs.forEach((f, i) => { f.prevWeapon = after[i].weapon; f.prevShield = after[i].shield ? { center: after[i].shield.center, normal: after[i].shield.normal } : null; });
+    fs.forEach((f, i) => {
+      f.prevWeapon = after[i].weapon;
+      f.prevShield = after[i].shield ? { center: after[i].shield.center, normal: after[i].shield.normal } : null;
+      f.prevLash = this.options.flexibleLashes && WEAPONS[f.loadout.weapon].category === 'whip'
+        ? lashPath(after[i].weapon.grip, after[i].weapon.b, f.action?.phase ?? 'idle',
+          f.action ? f.action.t / Math.max(f.action.dur, DT) : 0) : null;
+    });
     this.tick++;
     this.t = this.tick * DT;
     this.pushHistory();
@@ -1533,7 +1580,7 @@ export class World {
   }
 
   stateHash() {
-    const s = JSON.stringify(this.fighters.map((f) => [f.pos.map((x) => round(x, 1e6)), round(f.yaw, 1e6), round(f.vitality, 1e6), round(f.stamina, 1e6), round(f.shieldRaise, 1e6), round(f.shieldCondition, 1e6), round(f.balance, 1e6), f.deflect, f.state, f.stats, f.potion ? [f.potion.id, f.potion.drunk, round(f.potion.at, 1000)] : null, Object.values(f.armorCondition).map((x) => round(x, 1e6))])) + this.events.length + this.tick;
+    const s = JSON.stringify(this.fighters.map((f) => [f.pos.map((x) => round(x, 1e6)), round(f.yaw, 1e6), round(f.vitality, 1e6), round(f.stamina, 1e6), round(f.shieldRaise, 1e6), round(f.shieldCondition, 1e6), round(f.balance, 1e6), f.deflect, f.state, f.stats, f.flasks?.length > 1 ? f.flasks.map((p) => [p.id, p.drunk, round(p.at, 1000)]) : f.potion ? [f.potion.id, f.potion.drunk, round(f.potion.at, 1000)] : null, Object.values(f.armorCondition).map((x) => round(x, 1e6))])) + this.events.length + this.tick;
     let h = 0x811c9dc5;
     for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
     return h.toString(16).padStart(8, '0');
@@ -1549,7 +1596,8 @@ export class World {
       shieldRaise: f.shieldRaise, shieldWant: f.shieldWant, shieldBroken: f.shieldBroken, shieldCondition: f.shieldCondition, armorCondition: { ...f.armorCondition }, armorMax: { ...f.armorMax }, balance: f.balance, deflect: [...f.deflect],
       burning: this.t < (f.burnUntil ?? -1), chilled: this.t < (f.chillUntil ?? -1), bleeding: round(f.bleedRate ?? 0, 100), shocked: this.t < (f.shockUntil ?? -1), poisoned: this.t < (f.poisonUntil ?? -1), corroded: this.t < (f.acidUntil ?? -1), rooted: this.t < (f.rootUntil ?? -1), slowed: this.t < (f.slowUntil ?? -1),
       spells: [...f.spells], spellReadyIn: round(Math.max(0, (f.spellReadyAt ?? 0) - this.t), 10),
-      potion: f.potion ? { ...f.potion, live: !!this.potionLive(f), left: this.potionLive(f) ? round(f.potion.until - this.t, 10) : 0 } : null,
+      potion: f.potion ? { ...f.potion, live: f.potion.drunk && this.t < f.potion.until, left: f.potion.drunk && this.t < f.potion.until ? round(f.potion.until - this.t, 10) : 0 } : null,
+      flasks: (f.flasks ?? []).map((p) => ({ id: p.id, drunk: p.drunk, live: p.drunk && this.t < p.until, left: p.drunk && this.t < p.until ? round(p.until - this.t, 10) : 0 })),
     }));
   }
 }

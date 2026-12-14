@@ -104,7 +104,7 @@ export class CombatFX {
   }
 
   // ---- slash trails: called every frame with the fighter's pose and snapshot ----
-  trail(key, pose, snap, strike, color) {
+  trail(key, pose, snap, strike, color, lashNodes, dt) {
     let T = this.trails[key];
     if (!T) {
       const N = 18, geo = new THREE.BufferGeometry();
@@ -116,20 +116,35 @@ export class CombatFX {
       mesh.frustumCulled = false; mesh.renderOrder = 4; this.scene.add(mesh);
       T = this.trails[key] = { N, mesh, base: Array.from({ length: N }, () => [0, -50, 0]), tip: Array.from({ length: N }, () => [0, -50, 0]), age: new Array(N).fill(9), col: new THREE.Color() };
     }
+    if (!(dt > 0)) return;
     T.col.set(color);
     const a = snap?.action, live = a && (a.kind === 'attack' || a.kind === 'counter') && a.phase === 'active';
-    // shift the samples back one, ageing them
-    for (let i = T.N - 1; i > 0; i--) { T.base[i] = T.base[i - 1]; T.tip[i] = T.tip[i - 1]; T.age[i] = T.age[i - 1]; }
+    if (live && (!T.active || T.seq !== a.seq)) {
+      T.age.fill(9);
+      T.count = 0;
+      T.seq = a.seq;
+    }
+    T.active = live;
+    // Draw only samples belonging to this swing. A fresh ribbon starts at the weapon.
+    for (let i = T.N - 1; i > 0; i--) { T.base[i] = T.base[i - 1]; T.tip[i] = T.tip[i - 1]; T.age[i] = T.age[i - 1] + dt; }
     if (live && pose?.weapon) {
       const wa = pose.weapon.a, wb0 = pose.weapon.b, sword = /sword|sabre|saber|rapier|katana/.test(snap.loadout?.weapon ?? '');
       const wb = sword ? wb0.map((v,i) => v + (v-wa[i])*.17) : wb0;
       const f = Math.max(0.3, (strike?.[0] ?? 0.4) - (sword ? .14 : 0));
       T.base[0] = [wa[0] + (wb[0] - wa[0]) * f, wa[1] + (wb[1] - wa[1]) * f, wa[2] + (wb[2] - wa[2]) * f];
-      T.tip[0] = [...wb]; T.age[0] = 0;
+      T.tip[0] = [...wb];
+      if (lashNodes?.length > 2) {
+        T.base[0] = lashNodes[Math.floor((lashNodes.length - 1) * .82)].toArray();
+        T.tip[0] = lashNodes.at(-1).toArray();
+      }
+      T.age[0] = 0;
+      T.count = Math.min(T.N, (T.count ?? 0) + 1);
     } else { T.base[0] = T.base[1]; T.tip[0] = T.tip[1]; T.age[0] = 9; }
+    if (!live && T.count) T.count = Math.min(T.N, T.count + 1);
+    T.mesh.geometry.setDrawRange(0, Math.max(0, (T.count ?? 0) - 1) * 6);
     const P = T.mesh.geometry.attributes.position.array, C = T.mesh.geometry.attributes.color.array;
     for (let i = 0; i < T.N; i++) {
-      const fade = T.age[i] > 1 ? 0 : (1 - i / (T.N - 1)) ** 1.6;
+      const fade = Math.max(0, 1 - T.age[i] / .15) ** 1.6;
       P.set(T.base[i], i * 6); P.set(T.tip[i], i * 6 + 3);
       C[i * 6] = T.col.r * fade * 0.25; C[i * 6 + 1] = T.col.g * fade * 0.25; C[i * 6 + 2] = T.col.b * fade * 0.25;   // dim at the inner edge
       C[i * 6 + 3] = T.col.r * fade; C[i * 6 + 4] = T.col.g * fade; C[i * 6 + 5] = T.col.b * fade;                   // bright at the tip

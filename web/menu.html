@@ -20,12 +20,17 @@
   <nav class="main-nav">
     <button class="big" data-go="scr-exhibition"><b>Exhibition</b><span>Pick both fighters yourself: their AI, style and (optionally) their gear</span></button>
     <button class="big" data-go="scr-auto"><b>Auto battles</b><span>Random AIs, random styles, gear of their own choosing; the next match starts by itself</span></button>
+    <button class="big" id="custom-auto-menu"><b>Custom Auto Battles</b><span>Shuffle saved fighters into continuous bouts</span></button>
+    <button class="big" data-creator><b>Character Creator</b><span>Create fighters for Custom Auto Battles</span></button>
+    <button class="big" id="lash-knights"><b>Duel of the Lash Knights</b><span>Knight of Blood and Knight Dallios face off with lashes and tower shields in the Ashlar Coliseum</span></button>
     <button class="big" id="quick-test"><b>First test bout</b><span>Hatchet, round shield and helmet vs a two-handed halberd (fixed test preset)</span></button>
     <button class="big" data-go="scr-obs"><b>OBS overlay</b><span>The read-only HUD feed, as a Browser Source</span></button>
-    <button class="big" onclick="location.href='/docs/index.html'"><b>Rankings site</b><span>ELO graphs, tier lists and the full ladder</span></button>
+    <button class="big" id="rankings-link"><b>Rankings site</b><span>ELO graphs, tier lists and the full ladder</span></button>
   </nav>
   <div class="foot">↑ ↓ to move · Enter to choose · Esc goes back · in a match, Esc returns here</div>
 </section>
+
+
 
 <!-- ============================================================ exhibition -->
 <section id="scr-exhibition" class="screen">
@@ -77,6 +82,7 @@
       <label class="chk"><input type="checkbox" id="a-fast"> Short cards</label>
       <label class="chk"><input type="checkbox" id="a-clean"> Clean (for OBS)</label>
     </div>
+    <button class="ghost" data-creator>Character Creator</button>
     <button class="go" id="auto-start">Start auto battles ›</button>
     <div class="hint">Press Esc during any episode to stop and come back here.</div>
   </div>
