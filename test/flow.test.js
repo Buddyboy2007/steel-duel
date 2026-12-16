@@ -63,3 +63,17 @@ test('a retargeted clip pose is drawn with the rig\'s bone lengths, not the clip
       assert.ok(Math.abs(dist(p.joints[a], p.joints[b]) - dist(rig.joints[a], rig.joints[b])) < 1e-6, `${a}-${b} frame ${n}`);
   }
 });
+
+test('an active strike keeps its drawn grip and edge on the simulated contact path', () => {
+  const snap = { ...snap0(), state: 'action', action: { kind: 'attack', phase: 'active' } };
+  const rig = computePose(snap0()), flow = new Flow();
+  const clip = structuredClone(rig);
+  for (const point of Object.values(clip.joints)) point[1] += .12;
+  for (const name of ['a', 'b', 'grip']) clip.weapon[name][1] += .12;
+  for (let frame = 0; frame < 5; frame++) {
+    const pose = flow.apply('red', clip, 1 / 60, snap, rig);
+    assert.ok(dist(pose.weapon.grip, rig.weapon.grip) < 1e-6);
+    assert.ok(dist(pose.weapon.b, rig.weapon.b) < 1e-6);
+    assert.ok(dist(pose.joints.handR, rig.joints.handR) < 1e-6);
+  }
+});

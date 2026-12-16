@@ -86,7 +86,7 @@ export class Match {
     this.maxTime = maxTime ?? sc.maxTime;       // practice rounds are shorter than scored ones
     this.maxTicks = Math.round(this.maxTime / DT);
     this.replaySource = replay ?? null;
-    this.options = { shieldBreak: true, impactBalance: replay ? false : 2, shieldWearVersion: replay ? 1 : SHIELD_WEAR_REFORGED, flexibleLashes: !replay, kitStances: !replay, ...(replay ? replay.options : options) };
+    this.options = { shieldBreak: true, impactBalance: replay ? false : 2, shieldWearVersion: replay ? 1 : SHIELD_WEAR_REFORGED, flexibleLashes: !replay, kitStances: !replay, weaponArcs: replay ? false : 'lash', ...(replay ? replay.options : options) };
     this.agents = replay ? null : (agents ?? makeAgents(this.seed, scenario));
     this.names = replay ? replay.names : { red: this.agents.red.name, blue: this.agents.blue.name };
     // Who is really playing: a built-in bot or an external model. Fallbacks are labelled, never passed off as a model.

@@ -165,9 +165,10 @@ renderCustom();
 
 
 let preview;
-try { preview = createPreview($('#character-model'), $('#model-angle')); }
+try { preview = createPreview($('#character-model'), $('#model-angle'), $('#model-focus')); }
 catch { $('#preview-status').textContent = '3D preview requires WebGL. You can still save characters.'; }
 function refreshModel() {
+  $('#preview-range-label').hidden = WEAPONS[$('#cc-weapon').value].category !== 'whip';
   $('#preview-spell').disabled = !$('#cc-spell').value || $('#cc-shield').value !== 'none';
   preview?.setFighter({
     ancestry: $('#cc-race').value, inspiration: 'rome', weapon: $('#cc-weapon').value,
@@ -175,6 +176,6 @@ function refreshModel() {
     armor: Object.fromEntries(['head', 'torso', 'legs'].map(slot => [slot, $(`#cc-${slot}`).value || null])),
   }, { hair: $('#cc-hair').value, empire: $('#cc-empire').value, flag: $('#cc-country').value });
 }
-$('#preview-action').onclick = () => preview?.attack();
+$('#preview-action').onclick = () => preview?.attack($('#preview-style').value, Number($('#preview-range').value));
 $('#preview-spell').onclick = () => preview?.cast($('#cc-spell').value);
 refreshCreator();

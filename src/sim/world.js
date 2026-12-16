@@ -4,7 +4,7 @@ import { v, add, sub, scale, len, norm, dot, clamp, lerp, wrapAngle, basis, yawT
 import { makeRng } from './rng.js';
 import { WEAPONS, SHIELDS, ELEMENTS, POISON, RANGED, RANGED_MIN, SPELL, SPELL_IDS, spellOf, ATTACK_STYLES, ATTACK_HEIGHTS, damageTypeFor, normalizeLoadout, rulesLoadout, armorMaxPoints, weaponRange, bladeOf, MMA, isMMA, isReachy, LIGHTEST_WEAPON, shieldDurability, SHIELD_WEAR_REFORGED, MASTERIES } from './catalog.js';
 import { POTIONS, DRINK_TIMINGS, canDrink } from './potions.js';
-import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc, lashPath } from './pose.js';
+import { computePose, bodyToWorld, bodyScale, aimDir, weaponPoseLocal, SHIELD_ACTIVE_RAISE, weaponCrossesDisc, lashPath, attackArc } from './pose.js';
 import { dirToWorld } from './math.js';
 import { sanitizeOutcome, sanitizeProfile } from '../rules/contract.js';
 
@@ -362,6 +362,10 @@ export class World {
     if (kind === 'attack' || kind === 'counter' || kind === 'feint') {
       a.style = req.style; a.height = req.height; a.aim = aimDir(req.height, d);
       if (weapon.category === 'whip') a.lashMotion = d < .95 ? 'lashFlick' : d > 1.55 ? 'lashReach' : 'lashSweep';
+      // New duels use the segmented lash arcs. A saved replay can still request all
+      // experimental collision arcs with the explicit boolean option.
+      if (this.options.weaponArcs === true || (this.options.weaponArcs === 'lash' && weapon.category === 'whip'))
+        a.arc = attackArc(weapon, a, !f.shieldBroken && f.loadout.shield !== 'none');
       if (kind === 'feint') { a.feintAt = req.at; a.then = req.then ?? null; }
       if (d < R.crowded) a.cramped = R.cls;     // crowded: slow, and a long weapon only lands its haft
       if (R.cls === 'short' && d < R.close) a.close = true;
@@ -975,13 +979,14 @@ export class World {
     const cur = poseA.weapon;
     const prev = att.prevWeapon ?? cur;
     const lash = this.options.flexibleLashes && weapon.category === 'whip';
+    const sweepCord = lash && this.options.weaponArcs;
     const defGuarding = def.state === 'idle' || (def.state === 'action' && (def.action.kind === 'evade'));
     const defHasWeapon = WEAPONS[def.loadout.weapon].id !== 'unarmed';
     const shCur = poseD.shield && poseD.shield.active ? poseD.shield : null;
     const shPrev = def.prevShield && shCur ? def.prevShield : shCur;
     // substeps scale with how far the blade (and the shield) moved this tick
-    const lashNow = lash ? lashPath(cur.grip, cur.b, a.phase, a.t / Math.max(a.dur, DT)) : null;
-    const lashBefore = lash ? (att.prevLash ?? lashPath(prev.grip, prev.b, a.phase, a.t / Math.max(a.dur, DT))) : null;
+    const lashNow = lash ? lashPath(cur.grip, cur.b, a.phase, a.t / Math.max(a.dur, DT), 18, a) : null;
+    const lashBefore = lash ? (att.prevLash ?? lashPath(prev.grip, prev.b, a.phase, a.t / Math.max(a.dur, DT), 18, a)) : null;
     const travel = Math.max(len(sub(cur.b, prev.b)), len(sub(cur.a, prev.a)) * 0.5,
       lash && lashBefore ? Math.max(...lashNow.map((p, j) => len(sub(p, lashBefore[j])))) : 0)
       + (shCur && shPrev ? len(sub(shCur.center, shPrev.center)) : 0);
@@ -996,8 +1001,9 @@ export class World {
     for (let i = 0; i <= N; i++) {
       const k = i / N;
       const { sa, sb, gr } = strike({ prev, cur }, k);
-      const path = lash ? lashPath(gr, sb, a.phase, a.t / Math.max(a.dur, DT)) : [sa, sb];
-      const oldPath = lash ? lashBefore.map((p, j) => lerp(p, lashNow[j], k)) : null;
+      const path = sweepCord ? lashBefore.map((p, j) => lerp(p, lashNow[j], k))
+        : lash ? lashPath(gr, sb, a.phase, a.t / Math.max(a.dur, DT)) : [sa, sb];
+      const oldPath = lash ? lashBefore.map((p, j) => lerp(p, lashNow[j], sweepCord ? Math.max(0, k - 1 / N) : k)) : null;
       const seg = lash ? [path[0], path[1]] : [sa, sb];
       const cands = [];
       if (shCur) {
@@ -1014,8 +1020,15 @@ export class World {
       }
       if (defGuarding && defHasWeapon) {
         const dw = poseD.weapon;
-        const r = segSegDist(sa, sb, dw.a, dw.b);
-        if (r.d < 0.07) cands.push({ type: 'weapon', dist: len(sub(lerp(sa, sb, r.s), gr)) });
+        for (let j = 0; j < (sweepCord ? path.length - 1 : 1); j++) {
+          const start = sweepCord ? path[j] : sa, end = sweepCord ? path[j + 1] : sb;
+          const r = segSegDist(start, end, dw.a, dw.b);
+          if (r.d < .07) {
+            const point = lerp(start, end, r.s);
+            cands.push({ type: 'weapon', point: sweepCord ? point : null, dist: len(sub(point, gr)) });
+            break;
+          }
+        }
       }
       let zone = null, zoneDist = Infinity, bestPen = Infinity, bodyPoint = null;
       for (const c of poseD.caps) {
@@ -1053,7 +1066,20 @@ export class World {
       const strikeStart = this.options.flexibleLashes && weapon.category === 'whip' ? 0.12 : weapon.strike?.[0] ?? 0;
       const haft = !!hitZone && !this.punishing(att, def) && ((first.frac ?? 1) < strikeStart || a.cramped === 'long');
       const crampMul = a.cramped === 'long' ? 0.7 : a.cramped ? 0.8 : 1;
-      const speed = (lash ? Math.max(...path.map((p,j)=>j ? len(sub(p,path[j-1])) / DT : 0)) : len(sub(cur.b, prev.b)) / DT) * crampMul * (haft ? 0.45 * Math.max(0.3, Math.min(1, first.frac / Math.max(0.01, strikeStart))) : 1);
+      let speed = len(sub(cur.b, prev.b)) / DT;
+      if (sweepCord) {
+        const fraction = clamp(first.frac ?? first.dist / weapon.length, 0, 1);
+        const node = fraction * (lashNow.length - 1);
+        const left = Math.min(lashNow.length - 2, Math.floor(node));
+        const now = lerp(lashNow[left], lashNow[left + 1], node - left);
+        const before = lerp(lashBefore[left], lashBefore[left + 1], node - left);
+        // Sudden changes in the shield clearance correction cannot create unbounded hit energy.
+        speed = Math.min(len(sub(now, before)) / DT, weapon.swingSpeed * (weapon.length + weapon.reachArm));
+      } else if (lash) {
+        speed = Math.max(...path.map((p, j) => j ? len(sub(p, path[j - 1])) / DT : 0));
+      }
+      speed *= crampMul;
+      if (haft) speed *= .45 * Math.max(.3, Math.min(1, first.frac / Math.max(.01, strikeStart)));
       const parry = blockedBy !== 'none' && this.isParry(def, att);
       const style = a.style;
       a.contact = true;
@@ -1522,7 +1548,7 @@ export class World {
       f.prevShield = after[i].shield ? { center: after[i].shield.center, normal: after[i].shield.normal } : null;
       f.prevLash = this.options.flexibleLashes && WEAPONS[f.loadout.weapon].category === 'whip'
         ? lashPath(after[i].weapon.grip, after[i].weapon.b, f.action?.phase ?? 'idle',
-          f.action ? f.action.t / Math.max(f.action.dur, DT) : 0) : null;
+          f.action ? f.action.t / Math.max(f.action.dur, DT) : 0, 18, f.action) : null;
     });
     this.tick++;
     this.t = this.tick * DT;

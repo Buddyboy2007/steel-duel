@@ -7,6 +7,7 @@
 // damage and tier colour still show), 'inner' the dark lining, 'trim' the fighter's trim.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MODERN_ARMOR } from './look.js';
 
 let NODES = null, LOADING = null;
 const waiting = new Set();
@@ -21,7 +22,7 @@ export function loadHelms(url = new URL('./models/helms.glb', import.meta.url).h
 }
 if (typeof window !== 'undefined') {
   const q = new URLSearchParams(window.location?.search ?? '');
-  if (['modern', 'workshop'].includes(q.get('armor')) && q.get('helms') !== '0') loadHelms();
+  if (MODERN_ARMOR && q.get('helms') !== '0') loadHelms();
 }
 
 export const hasHelm = (style) => !!NODES?.[`helm_${style}`];

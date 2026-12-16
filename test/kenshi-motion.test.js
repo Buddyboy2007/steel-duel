@@ -84,3 +84,21 @@ test('the lash knights and magic casts use their authored release curves', () =>
     assert.ok(sourceFrame(pack, clip, contact).handR.every(Number.isFinite));
   }
 });
+
+test('diagonal attacks and raised specialty guards use their own authored actions', () => {
+  const pack = JSON.parse(fs.readFileSync('web/models/er-moves.json', 'utf8'));
+  for (const [weapon, shield, name] of [
+    ['sword', 'none', '1h:swordD'],
+    ['sword', 'round', 'swordD'],
+    ['greatsword', 'none', '2h:swordD'],
+  ]) {
+    const snap = { state: 'action', loadout: { weapon, shield }, action: { kind: 'attack', style: 'diag_l' } };
+    const { clip } = selectKenshi(pack, snap);
+    const sweep = selectKenshi(pack, { ...snap, action: { ...snap.action, style: 'horizontal_l' } }).clip;
+    assert.equal(clip.name, name);
+    assert.notDeepEqual(sourceFrame(pack, clip, clip.marks.load), sourceFrame(pack, sweep, sweep.marks.load));
+  }
+  for (const [weapon, shield, name] of [['whip', 'tower', 'lash:block'], ['spear', 'round', 'spear:block']]) {
+    assert.equal(selectKenshi(pack, { state: 'idle', loadout: { weapon, shield }, shieldRaise: .8 }).clip.name, name);
+  }
+});

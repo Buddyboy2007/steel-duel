@@ -251,6 +251,50 @@ def houndskull():
         u=i/12; q=neck(u,.95); parts.append(stud('nape_pin',q,(q[0],0,q[2]),r=.004,mat='trim',seg=9))
     return parts
 
+
+def galea():
+    """A rounded crown, hinged faceplate and rolled neck guard for the legion outfit."""
+    def crown(u, v):
+        a = (u - .5) * math.tau
+        brim = lerp(1.42, 1.76, sstep(.95, 2.4, abs(a)))
+        return ell((.130, .153, .143), a, lerp(.001, brim, v))
+
+    def face(u, v, lift=0):
+        a = (u - .5) * 3.52
+        y = lerp(-.135 + .047 * abs(math.sin(a)), .042, v)
+        x, _, z = ring(.132 + lift, .154 + lift, y, a)
+        nose = .015 * math.exp(-((a / .21) ** 2)) * sstep(-.12, -.035, y)
+        return x, y, z + nose
+
+    cols, rows = 72, 32
+
+    def openings(i, j):
+        a = ((i + .5) / cols - .5) * 3.52
+        v = (j + .5) / rows
+        eye = .80 < v < .92 and .08 < abs(a) < .78
+        breath = .27 < v < .64 and .30 < abs(a) < .91 and i % 4 < 2
+        return eye or breath
+
+    parts = [
+        patch('raised_crown', 72, 26, crown, wrap=True, thick=.003),
+        patch('hinged_faceplate', cols, rows, face, skip=openings, thick=.003),
+        patch('brow_binding', 54, 4, lambda u, v: face(u, .925 + .075 * v, .004), mat='trim'),
+        patch('rolled_jaw', 54, 4, lambda u, v: face(u, v * .058, .004)),
+    ]
+    for low, high in ((-.071, -.104), (-.101, -.138)):
+        def nape(u, v, low=low, high=high):
+            a = 1.35 + u * (math.tau - 2.7)
+            return ring(.133 + v * .009, .149 + v * .022, lerp(low, high, v), a)
+        parts.append(patch('neck_guard_lame', 52, 5, nape, thick=.003))
+    for u in (.065, .935):
+        p = face(u, .78, .004)
+        parts.append(stud('faceplate_hinge', p, (p[0], .025, p[2]), r=.013, flat=.35, mat='trim'))
+    for u in (.13, .21, .31, .41, .5, .59, .69, .79, .87):
+        p = face(u, .965, .005)
+        parts.append(stud('brow_rivet', p, (p[0], .01, p[2]), r=.0034))
+    return parts
+
+
 # ---------------------------------------------------------------- bake and export
 def finish(name, parts):
     bpy.ops.object.select_all(action='DESELECT')
@@ -301,7 +345,7 @@ def bake(ob):
     me.color_attributes.active_color = col
 
 helms = {name: finish(name, design()) for name, design in (
-    ('helm_round', armet), ('helm_pot', great_helm), ('helm_nasal', houndskull)
+    ('helm_round', armet), ('helm_pot', great_helm), ('helm_nasal', houndskull), ('helm_galea', galea)
 )}
 if '--blend' in args:
     bpy.ops.wm.save_as_mainfile(filepath=args[args.index('--blend')+1])

@@ -51,6 +51,7 @@ import { RANGED } from '../src/sim/catalog.js';
 import { Ragdoll, mixPose } from './ragdoll.js';
 import { Hud } from './hud.js';
 import { sfx, isMuted, music, resumeSound, onSoundState } from './sound.js';
+import { ImpactDust, meleeImpact } from './impact.js';
 import { SOULS, HDR } from './look.js';
 import { photoSky } from './pbr.js';
 
@@ -157,8 +158,8 @@ camera.position.set(0, 3.4, ARENA.radius + 0.1); camera.lookAt(0, 0.9, 0);   // 
 // souls (default, look.js): heavier, more painful impacts, a cold drained grade; barrow only by ?map=barrow
 const mapId = mapFor(q.get('map'), seed);           // cosmetic only: the sim never sees the map
 // SOULS / HDR are on by default now (look.js; ?classic=1 undoes the lot)
-const arena = buildArena(scene, { radius: ARENA.radius, map: mapId, hdr: HDR,
-  reducedWeather: matchMedia('(prefers-reduced-motion: reduce)').matches });
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const arena = buildArena(scene, { radius: ARENA.radius, map: mapId, hdr: HDR, reducedWeather: reducedMotion.matches });
 const MAPDEF = MAPS[mapId] ?? MAPS.coliseum;
 if (HDR) { skyEnvironment(renderer, scene, mapId); renderer.toneMappingExposure = MAPDEF.hdr?.exposure ?? 1.24; }
 if (SOULS && HDR) photoSky(renderer, scene, mapId, arena.sky, { env: MAPDEF.hdr?.env ?? 0.95 });   // photographed sky + its reflections (pbr.js)
@@ -166,7 +167,8 @@ if (SOULS && !HDR) renderer.toneMappingExposure *= 0.95;
 const post = makePost(renderer, scene, camera, { enabled: q.get('fx') !== '0', grim: !!MAPDEF.grim, ao: HDR, souls: SOULS, grade: q.get('grade') ?? 'lands' });
 // weight on impact (view only): a heavy blow freezes the picture for a few frames (hitstop), a finishing blow
 // drops the fight into slow motion for a beat, and both kick the lens
-const impact = { stop: 0, slow: 0 };
+const impact = { stop: 0, slow: 0, catchPose: false };
+const cameraImpulse = { time: 0, power: 0, direction: null };
 const heft = new Heft();                             // whole-body windups and recoil, view only (heft.js)
 function resize() {
   const r = stage.getBoundingClientRect();
@@ -219,28 +221,8 @@ function updateSparks(dt) {
   sparkGeo.attributes.position.needsUpdate = true; sparkGeo.attributes.color.needsUpdate = true;
 }
 
-// sand and dust: soft, heavy-ish clouds in the floor's own colour, kicked out low and settling slowly
-const DUST_N = 320, dustGeo = new THREE.BufferGeometry();
-dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST_N * 3).fill(-50), 3));
-const dustTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); return t; })();
-const dustCloud = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 0.55, map: dustTex, color: new THREE.Color(MAPDEF.floor.base).lerp(new THREE.Color('#e8d8c0'), 0.35), transparent: true, opacity: 0.55, depthWrite: false }));
-dustCloud.frustumCulled = false; scene.add(dustCloud);
-const dp = Array.from({ length: DUST_N }, () => ({ life: 0, p: [0, -50, 0], v: [0, 0, 0] })); let dpNext = 0;
-function dustBurst(at, n, speed) {
-  for (let i = 0; i < n; i++) {
-    const d = dp[dpNext]; dpNext = (dpNext + 1) % DUST_N; const a = vfxRng() * Math.PI * 2, k = speed * (0.3 + vfxRng());
-    d.p = [at[0] + Math.cos(a) * 0.2, at[1] + vfxRng() * 0.2, at[2] + Math.sin(a) * 0.2]; d.v = [Math.cos(a) * k, 0.4 + vfxRng() * speed * 0.5, Math.sin(a) * k]; d.life = 1.2 + vfxRng() * 1.2;
-  }
-}
-function updateDust(dt) {
-  const P = dustGeo.attributes.position.array;
-  for (let i = 0; i < DUST_N; i++) {
-    const d = dp[i];
-    if (d.life > 0) { d.life -= dt; const drag = Math.exp(-dt * 2.6); d.v[0] *= drag; d.v[2] *= drag; d.v[1] = d.v[1] * drag - 0.6 * dt; for (let k = 0; k < 3; k++) d.p[k] += d.v[k] * dt; if (d.p[1] < 0.03) { d.p[1] = 0.03; d.v[1] = 0; } }
-    P[i * 3] = d.p[0]; P[i * 3 + 1] = d.life > 0 ? d.p[1] : -50; P[i * 3 + 2] = d.p[2];
-  }
-  dustGeo.attributes.position.needsUpdate = true;
-}
+const dust = new ImpactDust(scene, MAPDEF.floor.base, vfxRng);
+const dustBurst = (at, count, speed, direction) => dust.burst(at, count, speed, direction);
 
 // slash trails, hit flashes, block rings, parry stars and weapon clashes (fx.js)
 const fx = new CombatFX(scene);
@@ -323,8 +305,39 @@ function capture(m) {
   return out;
 }
 const shieldRecoil = {};
-function resetView() { for (const c of COLORS) delete shieldRecoil[c]; spellfx?.clear(); gore.clear(); spectacle.reset(); for (const c of COLORS) delete floorSlam[c]; shots?.clear(); blood?.clear(); debris?.clear(); for (const c of COLORS) if (views[c]) views[c].stain = 0; flow.reset('red'); flow.reset('blue'); classicFlow.red = classicFlow.blue = null; prev = prev2 = now_ = capture(cur()); acc = 0; evIdx = cur().world.events.length; lastMatch = cur(); for(const c of COLORS) { brokenHelm[c] = (now_[c]?.snap?.armorCondition?.head ?? 1) <= .001; if(views[c])views[c].helmetShattered=brokenHelm[c]; }
-  rags = ragsOf(cur()); spawnRagdolls(); }
+const swungSeq = {};
+function resetView() {
+  heft.reset();
+  dust.clear();
+  impact.stop = impact.slow = 0;
+  impact.catchPose = false;
+  cameraImpulse.power = 0;
+  cameraImpulse.direction = null;
+  for (const c of COLORS) {
+    delete shieldRecoil[c];
+    delete floorSlam[c];
+    delete swungSeq[c];
+    if (views[c]) views[c].stain = 0;
+    flow.reset(c);
+    classicFlow[c] = null;
+  }
+  spellfx?.clear();
+  gore.clear();
+  spectacle.reset();
+  shots?.clear();
+  blood?.clear();
+  debris?.clear();
+  prev = prev2 = now_ = capture(cur());
+  acc = 0;
+  evIdx = cur().world.events.length;
+  lastMatch = cur();
+  for (const c of COLORS) {
+    brokenHelm[c] = (now_[c]?.snap?.armorCondition?.head ?? 1) <= .001;
+    if (views[c]) views[c].helmetShattered = brokenHelm[c];
+  }
+  rags = ragsOf(cur());
+  spawnRagdolls();
+}
 
 // Ragdolls for fighters who go down, knocked down or defeated (view only: the sim and its hash never see them).
 // The fall starts from the last standing pose, shoved along the blow that dropped them, and steps at a fixed rate
@@ -461,10 +474,38 @@ resetView();
 let status = '';
 const STATUS_TYPES = new Set(['hit', 'block', 'parry', 'glance', 'knockdown', 'armor_break', 'shield_break', 'counter', 'feint', 'throw', 'clinch', 'stagger', 'ko', 'dead', 'wall', 'bash', 'potion', 'potion_end', 'cramped', 'shot', 'shot_hit', 'shot_block', 'shot_parry', 'shot_dodge', 'reflect', 'burn', 'chill', 'bleed', 'choke', 'choke_escape', 'choke_hold', 'hobble']);
 function onEvent(e) {
-  directorEvent(e);
   const m = cur();
   const col = (id) => (id === 'red' || id === 'blue' ? series.colorOf(id) : null);
   const poseOf = (id) => now_?.[col(id)]?.pose;
+  const hit = e.type === 'hit', attackerId = hit ? e.who : e.attacker, defenderId = hit ? e.target : e.who;
+  const attacker = attackerId && m.world[attackerId], defender = defenderId && m.world[defenderId];
+  const contact = meleeImpact(e, WEAPONS[attacker?.loadout?.weapon], defender?.loadout?.shieldMat);
+  directorEvent(e, contact);
+  if (contact && defender?.pos) {
+    const { power, heavy, glance, parry } = contact;
+    const from = attacker?.pos, to = defender.pos;
+    const dx = from ? to[0] - from[0] : Math.sin(defender.yaw), dz = from ? to[2] - from[2] : Math.cos(defender.yaw);
+    const len = Math.hypot(dx, dz) || 1;
+    const direction = [dx / len, dz / len];
+    if (hit && col(defenderId)) heft.struck(col(defenderId), direction, power, e.zone);
+    if (!glance && !parry) {
+      const ankle = poseOf(defenderId)?.joints?.ankleR ?? to;
+      const ground = [ankle[0], .045, ankle[2]];
+      if (hit || heavy || (e.by === 'shield' && power > .40)) {
+        dustBurst(ground, Math.round((hit ? 7 : 3) + power * (heavy ? 32 : 16)), .8 + power * 2.5, direction);
+      }
+      if (heavy && hit) spectacle.scatter(ground, MAPDEF.floor.base, .34 + power * .30, 7 + Math.round(power * 7));
+    }
+    const shake = glance || parry ? .055 + power * .09 : hit ? .12 + power * power * .68 : .06 + power * power * .45;
+    kick(shake, .79, direction);
+    if (S.phase === 'fight' || S.phase === 'practice') {
+      if (heavy && !glance && !parry) {
+        impact.stop = Math.max(impact.stop, .018 + power * (hit ? .071 : .039));
+        impact.catchPose = true;
+      }
+      if (hit && power > .41) post.punch(reducedMotion.matches ? power * .12 : power * .61);
+    }
+  }
   if (e.by === 'shield' && ['block', 'glance', 'parry', 'shot_block'].includes(e.type) && col(e.who)) {
     shieldRecoil[col(e.who)] = {
       start: m.world.t,
@@ -494,8 +535,8 @@ function onEvent(e) {
   } else if (e.type === 'hit') {
     const p = poseOf(e.target); const c = col(e.target);
     const J = p?.joints; const at = J ? (e.zone === 'head' ? J.head : e.zone === 'legs' ? J.kneeL : e.zone === 'arms' ? J.elbowR : J.chest) : [0, 1, 0];
-    const pt = e.at ?? at, heavy = Math.min(1.6, 0.8 + (e.damage ?? 8) / 25);
-    if (e.held) burst(pt, '#ffd27a', 14, 3);                    // armour took it: sparks off the plate
+    const pt = e.at ?? at, heavy = .54 + (contact?.power ?? .35) * 1.04;
+    if (e.held) burst(pt, '#ffd27a', Math.round(9 + heavy * 15), 1.9 + heavy * 1.6);
     else {
       burst(pt, '#ff3a1c', 6 + Math.min(16, (e.damage ?? 10) * 0.4), 2.2);
       // flesh: blood thrown along the blow, more for a harder hit; the struck body carries the mark
@@ -505,21 +546,17 @@ function onEvent(e) {
     }
     if (e.element === 'fire') burst(pt, '#ff8a2a', 14, 1.6, -1.5);       // embers drift up
     if (e.element === 'frost') burst(pt, '#d8f6ff', 14, 2.4, 6);
-    fx.hit(pt, { held: !!e.held, element: e.element, heavy });
-    if (!e.haft && now_?.[col(e.who)]?.snap?.loadout?.weapon === 'maul') {
-      const floor = [pt[0], .04, pt[2]];
-      spectacle.shock(floor, '#d5a875', 1.05); spectacle.scatter(floor, MAPDEF.floor.base, .96);
-      dustBurst(floor, 50, 3.4); sfx.groundSlam(.95); kick(.53,.65);
-    }
+    fx.hit(pt, { held: !!e.held, element: e.element, heavy, form: contact?.form });
     if (c) views[c].flash(e.held ? '#ffe2a0' : '#ff2a12', 0.24);
-    const tp = now_?.[c]?.snap?.pos, ap2 = now_?.[col(e.who)]?.snap?.pos;
-    if (c && tp && ap2) heft.struck(c, [tp[0] - ap2[0], tp[2] - ap2[2]], e.damage, e.held);
   } else if (e.type === 'block' || e.type === 'parry' || e.type === 'glance') {
     const p = poseOf(e.who); const c = col(e.who);
     const at = e.by === 'shield' && p?.shield ? p.shield.center : p ? p.weapon.b : [0, 1, 0];
     const pt = e.at ?? at, weapon = e.by === 'weapon';
-    burst(pt, e.type === 'parry' ? '#fff3c4' : '#ffc040', e.type === 'glance' ? 6 : weapon ? 28 : 16, weapon ? 3.8 : 3);
-    if (e.type !== 'glance') fx.block(pt, { shieldNormal: e.by === 'shield' ? p?.shield?.normal : null, parry: e.type === 'parry', weapon });
+    const timber = contact?.surface === 'wood';
+    const sparks = e.type === 'glance' ? 5 : weapon ? 27 : timber ? 7 : 22;
+    burst(pt, e.type === 'parry' ? '#fff3c4' : timber ? '#bb9056' : '#ffc040', sparks, weapon ? 3.9 : 2 + (contact?.power ?? .3) * 2.1);
+    if (e.type !== 'glance') fx.block(pt, { shieldNormal: e.by === 'shield' ? p?.shield?.normal : null,
+      parry: e.type === 'parry', weapon, timber, power: contact?.power });
     else fx.glint(pt);
     if (c) { views[c].pulseShield(); views[c].flash(e.type === 'parry' ? '#ffffff' : '#c7a35a', 0.12); }
   } else if (e.type === 'armor_break' || e.type === 'shield_break') {
@@ -713,10 +750,7 @@ function stepOnce() {
     for (const s of ['red', 'blue']) { const d = [...m.decisions].reverse().find((x) => x.who === s); m.agentNow[s] = d ? { intent: d.intent, reason: d.reason } : null; }
     if (tk >= replayPlan.end) return false;
   }
-  const ok = m.step();
-  const ev = m.world.events;
-  while (evIdx < ev.length) onEvent(ev[evIdx++]);
-  return ok;
+  return m.step();
 }
 function advanceSim(dt, speed) {
   acc += dt * speed;
@@ -726,9 +760,12 @@ function advanceSim(dt, speed) {
     prev2 = prev; prev = now_;
     alive = stepOnce();
     now_ = capture(cur());
+    const events = cur().world.events;
+    while (evIdx < events.length) onEvent(events[evIdx++]);
     spawnRagdolls();
     if (!alive) { acc = 0; break; }
     if (replayM && replayPlan?.freeze && !replayPlan.frozen && cur().world.tick >= replayPlan.tick) { replayPlan.frozen = 1; acc = 0; break; }
+    if (impact.stop > 0 && ['fight', 'practice'].includes(S.phase)) { acc = 0; break; }
   }
   return alive;
 }
@@ -753,7 +790,8 @@ function tickShow(dt) {
       break;
     }
     case 'practice': {
-      advanceSim(dt, simSpeed);
+      if (impact.stop > 0) { impact.stop -= Math.max(dt, 1 / 60); ragRate = 0; }
+      else advanceSim(dt, simSpeed);
       if (m.done) { series.endPractice(); S.practiced = true; resetView(); status = 'Practice over: nothing it did counts'; go('versus'); }
       else if (w.over) S.banner = 'PRACTICE OVER';
       break;
@@ -910,21 +948,16 @@ function direct(dt, live) {
 // big moments hand the director a cut back to the wide shot, held a little longer
 const nanPose = (q) => !!q?.joints && !Object.values(q.joints).every((v) => Number.isFinite(v[0] + v[1] + v[2]));
 const nanSeen = {}, goodPose = {};
-const swungSeq = {};
-function directorEvent(e) {
+function directorEvent(e, contact) {
   // sound: one place for every match event (the viewer replays them in order, so sound stays in step with the blows)
   const mma = (id) => { const lo = cur().world?.fighters?.find((f) => f.id === id)?.loadout; return lo?.weapon === 'unarmed' && (lo.shield ?? 'none') === 'none'; };
   const shieldMaterial = () => cur().world?.fighters?.find(f => f.id === e.who)?.loadout?.shieldMat ?? 'wood';
-  if (mma(e.who) && (e.type === 'hit' || e.type === 'punch')) sfx.mmaPunch();
-  else if (mma(e.who) && ['kick', 'clinch', 'throw', 'choke'].includes(e.type)) sfx.mmaHeavy();
-  else if (e.type === 'hit') {
-    const attacker = cur().world?.fighters?.find(f => f.id === e.who);
-    const weapon = WEAPONS[attacker?.loadout?.weapon];
-    const edged = !e.haft && e.style !== 'thrust' && (weapon?.damage?.cut ?? 0) > 0;
-    if (edged) sfx.slashContact(e.damage, e.counter); else sfx.hit(e.damage);
+  if (contact) {
+    sfx.meleeImpact(contact);
+    music.duck(contact.power);
   }
-  else if (e.type === 'parry') sfx.parry();
-  else if (e.type === 'block' || e.type === 'glance') { if (e.by === 'weapon') sfx.weaponClash(); else sfx.shieldBlock(shieldMaterial()); }
+  else if (mma(e.who) && e.type === 'punch') sfx.mmaPunch();
+  else if (mma(e.who) && ['kick', 'clinch', 'throw', 'choke'].includes(e.type)) sfx.mmaHeavy();
   else if (e.type === 'kick' || e.type === 'punch' || e.type === 'bash') sfx.kick();
   else if (['shove', 'throw'].includes(e.type)) sfx.whoosh(e.type === 'shove' ? 0.8 : 1);
   else if (e.type === 'knockdown') sfx.knockdown();
@@ -940,24 +973,22 @@ function directorEvent(e) {
   if (e.type === 'hit' || e.type === 'shot_hit') music.heat(Math.min(0.25, 0.06 + (e.damage ?? 8) * 0.008));
   else if (['knockdown', 'armor_break', 'shield_break'].includes(e.type)) music.heat(0.3);
   if (e.type === 'knockdown') sfx.dust();
-  // impacts shake the camera: a solid hit a little, a knockdown more, the blow that ends it most of all
-  if (e.type === 'hit') kick(SOULS ? Math.min(0.5, 0.12 + (e.damage ?? 10) * 0.012) : Math.min(0.34, 0.08 + (e.damage ?? 10) * 0.008));
-  else if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.08);
+  if (['kick', 'punch', 'bash', 'shove', 'throw'].includes(e.type)) kick(0.12);
   else if (e.type === 'knockdown') kick(0.25);
   else if (e.type === 'armor_break' || e.type === 'shield_break') kick(1, 1);   // armour giving way shakes the whole screen hard
   else if (e.type === 'ko' || e.type === 'dead') kick(0.5);
   if (S.phase === 'fight') {
-    if (SOULS && e.type === 'hit' && (e.damage ?? 0) >= 5) { impact.stop = Math.max(impact.stop, Math.min(0.17, 0.05 + e.damage * 0.0035)); post.punch(Math.min(1, 0.3 + e.damage / 25)); }
-    else if (e.type === 'hit' && (e.damage ?? 0) >= 14) { impact.stop = Math.max(impact.stop, Math.min(0.11, 0.04 + e.damage * 0.002)); post.punch(Math.min(1, e.damage / 30)); }
-    else if (e.type === 'hit') post.punch(0.2);
-    else if (e.type === 'armor_break' || e.type === 'shield_break') { impact.stop = 0.12; post.punch(1); }
+    if (e.type === 'armor_break' || e.type === 'shield_break') {
+      impact.stop = Math.max(impact.stop, .095);
+      impact.catchPose = true;
+      post.punch(reducedMotion.matches ? .17 : .84);
+    }
     else if (e.type === 'knockdown') post.punch(0.5);
     else if (e.type === 'ko' || e.type === 'dead') { impact.stop = 0.16; impact.slow = 1.4; post.calm(); }   // the final hit stays sharp (user: no blur)
   }
-  // sand and dust kicked up where a body hits the ground or a heavy blow lands
-  if (['knockdown', 'ko', 'dead', 'throw'].includes(e.type) || (e.type === 'hit' && (e.damage ?? 0) >= 14)) {
+  if (['knockdown', 'ko', 'dead', 'throw'].includes(e.type)) {
     const c = series.colorOf(e.target ?? e.who), P = c && now_?.[c]?.snap?.pos;
-    if (P) dustBurst([P[0], 0.05, P[2]], e.type === 'hit' ? 18 : 46, e.type === 'hit' ? 1.6 : 2.8);
+    if (P) dustBurst([P[0], .05, P[2]], 38, 2.8);
   }
   if (dirc.mode !== 'director') return;
   if (['knockdown', 'ko', 'dead'].includes(e.type)) { cutTo('wide'); dirc.hold = 7; }
@@ -1026,14 +1057,26 @@ function keepClear(pos, skip) {
     if (!moved) break;
   }
 }
-// shake: kick(amount) on an impact; it rings down over about half a second of real time
-function kick(a, cap = 0.5) { cam.shake = Math.min(cap, Math.max(cam.shake ?? 0, a)); }
+// A sharp displacement along the blow, with an oppositely directed rebound.
+// This offsets only the rendered camera, leaving the framing servo and shot axis alone.
+function kick(amount, cap = .5, direction = null) {
+  const power = Math.min(cap, amount) * (reducedMotion.matches ? .23 : 1);
+  const remaining = cameraImpulse.power * Math.exp(-cameraImpulse.time * 8);
+  if (power < remaining) return;
+  Object.assign(cameraImpulse, { power, time: 0, direction });
+}
 function shakeCamera(dt) {
-  const a = cam.shake ?? 0; if (a < 0.002) { cam.shake = 0; cam.roll = 0; return; }
-  const t = performance.now() / 1000;
-  camera.position.x += Math.sin(t * 61) * a * 0.12; camera.position.y += Math.sin(t * 47 + 1) * a * 0.1; camera.position.z += Math.cos(t * 53) * a * 0.12;
-  cam.roll = Math.sin(t * 39) * a * 0.06;
-  cam.shake = a * Math.exp(-dt * (replayM ? 2.2 : 6));   // rings longer in a slowed replay, in step with the slow motion
+  const t = cameraImpulse.time, amp = cameraImpulse.power * Math.exp(-t * (replayM ? 6 : 9));
+  cam.shake = amp;
+  if (amp < .004) { cam.roll = 0; return; }
+  const [x, z] = cameraImpulse.direction ?? [Math.sin(cam.ang), -Math.cos(cam.ang)];
+  const kick = Math.cos(t * 24) * amp;
+  const side = Math.sin(cam.ang) * x - Math.cos(cam.ang) * z;
+  camera.position.x += x * kick * .27;
+  camera.position.z += z * kick * .27;
+  camera.position.y -= amp * .13 * Math.cos(t * 31);
+  cam.roll = side * kick * .056;
+  cameraImpulse.time += Math.min(dt, .033);
 }
 
 function updateCamera(dt, time) {
@@ -1055,11 +1098,13 @@ function updateCamera(dt, time) {
     let want = cam.axis + Math.PI / 2 + 0.22 * Math.sin(time * 0.07);
     let d = want - cam.ang; d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.ang += Math.sign(d) * Math.min(Math.abs(d), dt * 0.7);
-    const dist = ERVIEW ? Math.min(9, Math.max(4.7, 3.65 + sep * 1.15))
+    const longWeapon = Math.max(...COLORS.map(c => WEAPONS[now_[c].snap.loadout.weapon]?.length ?? 0));
+    const overheadRoom = ERVIEW ? THREE.MathUtils.clamp((longWeapon - 1.05) * .58, 0, .31) : 0;
+    const dist = ERVIEW ? Math.min(9, Math.max(4.7 + overheadRoom, 3.65 + sep * 1.15))
       : Math.min(8.2, Math.max(4.8, sep * 1.25 + 3.6));
     const h = ERVIEW ? 1.38 + sep * .055 : MAPDEF.grim ? 1.3 + sep * .07 : 2.1 + sep * .14;
     if (ERVIEW) fov = Math.min(49, 39 + Math.max(0, sep - 3) * 1.5);
-    goalTarget = new THREE.Vector3(mid[0], ERVIEW ? 1.0 : MAPDEF.grim ? 1.2 : 1.0, mid[1]);
+    goalTarget = new THREE.Vector3(mid[0], (ERVIEW ? 1.0 : MAPDEF.grim ? 1.2 : 1.0) + overheadRoom * .30, mid[1]);
     goalPos = new THREE.Vector3(mid[0] + Math.cos(cam.ang) * dist, h, mid[1] + Math.sin(cam.ang) * dist);
     const rh = Math.hypot(goalPos.x, goalPos.z);
     if (rh > CAM_R) {
@@ -1188,7 +1233,15 @@ function braceShield(pose, reaction, time) {
   const joints = { ...pose.joints };
   joints.handL = shift(joints.handL, 1);
   joints.elbowL = shift(joints.elbowL, .62);
-  joints.shoulderL = shift(joints.shoulderL, .28);
+  joints.shoulderL = shift(joints.shoulderL, .39);
+  // The leading shoulder compresses first. The trunk and tucked head follow as
+  // the fighter catches the load, while the feet stay planted.
+  const brace = Math.sin(Math.PI * phase) * reaction.strength;
+  for (const [joint, gain] of [['chest', .18], ['neck', .23], ['head', .31]]) {
+    const p = shift(joints[joint], gain);
+    p[1] -= brace * gain;
+    joints[joint] = p;
+  }
   return { ...pose, joints, shield: { ...pose.shield, center: shift(pose.shield.center, 1) } };
 }
 function frameBody(t) {
@@ -1196,7 +1249,9 @@ function frameBody(t) {
   if (cur() !== lastMatch) resetView();
   tickShow(dt);
   stepRagdolls(dt);
-  const alpha = Math.max(0, Math.min(1, acc / DT));
+  const alpha = impact.stop > 0 ? 1 : Math.max(0, Math.min(1, acc / DT));
+  const catchPose = impact.catchPose;
+  impact.catchPose = false;
   for (const c of COLORS) {
     const simPose=poseFor(c,alpha);
     const authored=!modernMotion||rags[c]||rags.up[c]?simPose:blendKenshi(pickMotion(erMotion,kenshiMotion,now_[c].snap),simPose,now_[c].snap,{seed:cur().seed,clock:cur().world.t});
@@ -1205,9 +1260,10 @@ function frameBody(t) {
     const fallbackPose = q.get('motion') === 'original' || rags[c] || rags.up[c] ? simPose : shapeKitGuard(simPose, now_[c].snap);
     const imported=!modernMotion || authored?.kenshiClip ? authored : heft.apply(c,fallbackPose,now_[c].snap);
     const stood = !modernMotion || rags[c] || STOOP ? imported : stand(steady(imported, simPose, now_[c].snap), now_[c].snap, !!rags.up[c]);
-    const poseDt = replayPlan?.frozen === 1 ? 0 : dt * ragRate;
+    const poseDt = replayPlan?.frozen === 1 ? 0 : catchPose ? Math.min(.035, dt + DT) : impact.stop > 0 ? 0 : dt * ragRate;
     const carry = fallbackPose;
     let p = modernMotion ? flowPose(c, stood, poseDt, simPose) : classicFlowPose(c, carry, poseDt);
+    p = heft.apply(c, p, now_[c].snap, true);
     if (modernMotion) p = braceShield(p, shieldRecoil[c], cur().world.t + alpha * DT);
     // a pose with a NaN joint must never reach the views: it blanks the fighter, and the gore cut plane built from it
     // throws inside three's uniform upload, which kills the whole frame (the black box over a final blow). Keep the
@@ -1222,9 +1278,7 @@ function frameBody(t) {
     // a weapon coming round makes the air rush the moment its swing releases (once per swing, by action seq)
     if (!rags[c] && (a?.kind === 'attack' || a?.kind === 'counter') && a.phase === 'active' && swungSeq[c] !== a.seq && !replayPlan?.frozen) {
       swungSeq[c] = a.seq;
-      const weapon = WEAPONS[snap.loadout.weapon];
-      if (weapon?.category === 'whip') sfx.lashSwing();
-      else sfx.swing(weapon?.mass ?? 1.5);
+      sfx.weaponRelease(WEAPONS[snap.loadout.weapon], a);
     }
     if (!rags[c] && snap.loadout.weapon === 'maul' && a?.kind === 'attack' && a.phase === 'active' &&
         a.style === 'overhead' && a.t / a.dur > .50 && p.weapon.b[1] <= .28 && floorSlam[c] !== a.seq) {
@@ -1240,7 +1294,7 @@ function frameBody(t) {
     const spell = a?.kind === 'shoot' && a.phase === 'windup' ? RANGED[a.ranged] : null;
     spellfx?.charge(c, spell?.magic ? p.joints.handL : null, spell?.color ?? '#aacfff',
       spell && a.dur > 0 ? a.t / a.dur : 0, cur().world.t);
-    views[c].apply(p, now_[c].snap, clock, dt);
+    views[c].apply(p, now_[c].snap, clock, dt, poseDt);
     const src = (rags[c] && rags.cut?.[c]) || null, gs = gore.sync(c, src, views[c]);
     if (gs) { const pp = src.rag.pose(); gs.pv.helmetShattered=views[c].helmetShattered; gs.pv.apply(pp, now_[c].snap, clock, dt); gore.frame(c, p, pp, replayPlan?.frozen === 1 ? 0 : dt * ragRate); }
   }
@@ -1249,9 +1303,9 @@ function frameBody(t) {
   shots.sync(cur().world.projectiles, alpha, dt);
   spectacle.update(cur().world.zones, replayPlan?.frozen === 1 ? 0 : dt * ragRate);
   spellfx?.update(replayPlan?.frozen === 1 ? 0 : dt * ragRate);
-  heft.update(dt * ragRate);
+  if (impact.stop <= 0) heft.update(dt * ragRate);
   updateSparks(dt);
-  updateDust(dt * Math.max(ragRate, 0.25));
+  dust.update(S.paused || replayPlan?.frozen === 1 ? 0 : dt, canvas.height);
   blood.update(dt * ragRate, COLORS.map((c) => ({ id: c, rate: now_[c].snap.state === 'dead' ? 0 : now_[c].snap.bleeding ?? 0, joints: lastPose[c]?.joints })));
   for (const c of COLORS) fx.trail(c, lastPose[c], now_[c].snap, WEAPONS[now_[c].snap.loadout.weapon]?.strike, trailColor(now_[c].snap.loadout), views[c].lash?.p, S.paused || replayPlan?.frozen ? 0 : dt * ragRate);
   fx.update(dt, camera);

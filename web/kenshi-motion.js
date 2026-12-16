@@ -1,3 +1,4 @@
+import { attackContactPhase } from '../src/sim/pose.js';
 // Kenshi's authored pose is retargeted onto the display rig. The sim never reads the result.
 import { RANGED, WEAPONS } from '../src/sim/catalog.js';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), mix=(a,b,t)=>a+(b-a)*t;
@@ -33,7 +34,7 @@ function weaponClip(key, snap) {
   const walking = /^(walk|strafe)/.test(key);
   if (item?.category === 'whip') {
     if (key === 'stanceBlade') return 'lash:stanceBlade';
-    if (walking || key === 'blockStagger') return 'lash:' + key;
+    if (walking || key === 'blockStagger' || key === 'block') return 'lash:' + key;
     if (attacking) {
       const move = a.lashMotion ?? (a.close ? 'lashFlick'
         : a.style === 'thrust' ? 'lashReach' : 'lashSweep');
@@ -64,6 +65,7 @@ function weaponClip(key, snap) {
     if (key.startsWith('stance')) return 'maul:stanceBlade';
     if (attacking) return a.style === 'overhead' ? 'maul:heavy' : 'maul:sweep';
   }
+  if (item?.category === 'sword' && attacking && a.style?.startsWith('diag_')) return erFamily(snap) + 'swordD';
   return null;
 }
 function erKey(key,snap,pack){
@@ -174,8 +176,9 @@ export function blendKenshi(pack,pose,snap,{seed=0,clock=0,amount=1}={}) {
   const er=!!pack.er, cycle=er&&/^(strafe|walk)/.test(bk), stag=er&&bk.endsWith('Stagger');
   // ER clips carry their own marks: load = end of the held beat, contact, end of follow-through.
   const m=clip.marks, contact=m?m.contact:clamp(clip.peak ?? .48,.23,.78), load=m?m.load:contact*.68, end=m?m.end:contact+(1-contact)*.43;
+  const strikeBeat = attackContactPhase(a);
   let t=guard?snap.shieldRaise:a?.phase==='windup'?mix(0,load,phase)
-    :a?.phase==='active'?(phase<.5?mix(load,contact,phase*2):mix(contact,end,(phase-.5)*2))
+    :a?.phase==='active'?(phase<strikeBeat ? mix(load,contact,phase/strikeBeat) : mix(contact,end,(phase-strikeBeat)/(1-strikeBeat)))
     :a?.phase==='recovery'?mix(end,1,phase):0;
   if (bk === 'cast') {
     // The spell spawns at the start of active, from the simulated left hand.
@@ -211,6 +214,13 @@ export function blendKenshi(pack,pose,snap,{seed=0,clock=0,amount=1}={}) {
   // only the drop. Hips follow by the same amount, so the cap on them grows with it.
   const root=er&&!dodge?limit(rot([src.pelvis[0],0,src.pelvis[2]]),.18):[0,0,0], rootLen=norm(root)*w;
   J.pelvis=plus(base.pelvis,plus([0,clamp(src.pelvis[1],-.16,.14)*w,0],scale(root,w)));
+  const weaponData = WEAPONS[snap.loadout?.weapon];
+  const striking = er && ['attack', 'counter'].includes(a?.kind);
+  const committed = striking && (a.style === 'thrust' || weaponData?.hands === 2 || a.lashMotion === 'lashReach');
+  const stepWidth = weaponData?.category === 'whip' ? .13 : weaponData?.hands === 2 ? .21 : .16;
+  const plant = a?.phase === 'windup' ? smooth(clamp((phase - .70) / .30, 0, 1))
+    : a?.phase === 'active' ? 1 : 1 - smooth(clamp((phase - .25) / .75, 0, 1));
+  const lift = committed && a.phase !== 'active' ? Math.sin(Math.PI * plant) * .065 : 0;
   for(const [p,k,cap] of [['pelvis','chest',.25],['chest','neck',.22],['neck','head',.23]])
     blend(k,bone(J[p],plus(J[p],direction(k,p)),seg(k,p),unit(sub(base[k],base[p]))),cap);
   for(const s of ['L','R']){
@@ -228,6 +238,10 @@ export function blendKenshi(pack,pose,snap,{seed=0,clock=0,amount=1}={}) {
       const stride = cycle ? clamp(snap.stepAmp ?? 0, 0, 1) : 1;
       blend(foot,plus(base[foot],scale(df,stride)),cycle?.10:dodge?.11:.17);
       J[foot][1]=Math.max(.045,J[foot][1]);
+    }
+    if (committed && s === (mirrored ? 'R' : 'L')) {
+      const step = scale(rot([0, 0, stepWidth]), plant);
+      blend(foot, plus(base[foot], plus(step, [0, lift, 0])), .24);
     }
     const sourceKnee=plus(J.pelvis,rot(src[label(knee)]));
     J[knee]=elbow(J[hip],J[foot],lerp(base[knee],sourceKnee,w*.82),seg(hip,knee),seg(knee,foot));

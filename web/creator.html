@@ -47,6 +47,27 @@
     <h3>Fighter preview</h3>
     <canvas id="character-model" aria-label="3D preview of your fighter"></canvas>
     <label>Rotate fighter <input type="range" id="model-angle" min="-180" max="180" value="20"></label>
+    <label>Camera
+      <select id="model-focus">
+        <option value="fighter">Full fighter</option>
+        <option value="head">Head and helmet</option>
+      </select>
+    </label>
+    <label>Attack motion
+      <select id="preview-style">
+        <option value="default">Weapon default</option>
+        <option value="diag_r">Diagonal swing</option>
+        <option value="overhead">Overhead strike</option>
+        <option value="thrust">Thrust</option>
+      </select>
+    </label>
+    <label id="preview-range-label" hidden>Lash distance
+      <select id="preview-range">
+        <option value="0.8">Close flick</option>
+        <option value="1.25" selected>Midrange sweep</option>
+        <option value="1.85">Long extension</option>
+      </select>
+    </label>
     <button class="ghost" id="preview-action">Preview attack</button>
     <button class="ghost" id="preview-spell">Preview spell</button>
     <p id="preview-status" role="status"></p>

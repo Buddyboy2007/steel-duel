@@ -70,25 +70,87 @@ export function aimDir(height, distance) {
 
 const blendPose = (a, b, t) => ({ hand: lerp(a.hand, b.hand, t), dir: norm(add(lerp(a.dir, b.dir, t), v(0, 1e-3, 0))) });
 
+// Start and finish angles, and the active-phase instant when the weapon crosses its aim line.
+const ATTACK_ARCS = {
+  flick: [-.94, .66, .39],
+  lashSweep: [-1.58, 1.16, .49],
+  lashReach: [-1.20, .82, .56],
+  dagger: [-.98, .64, .41],
+  axe: [-1.50, 1.04, .56],
+  polearm: [-1.36, .99, .57],
+  shield: [-1.30, .94, .46],
+  great: [-1.83, 1.31, .62],
+  overhead: [-1.86, 1.06, .63],
+  sword: [-1.58, 1.11, .52],
+};
+const THRUST_CONTACT = .74;
+
+export function attackArc(weapon, action, hasShield) {
+  if (weapon.category === 'unarmed' || weapon.category === 'fist') return null;
+  if (action.style === 'thrust') return weapon.category;
+  if (weapon.category === 'whip') return action.lashMotion === 'lashFlick' ? 'flick' : action.lashMotion ?? 'lashSweep';
+  if (action.style === 'overhead') return 'overhead';
+  if (['dagger', 'axe', 'polearm'].includes(weapon.category)) return weapon.category;
+  if (weapon.hands === 2) return 'great';
+  return hasShield ? 'shield' : 'sword';
+}
+
+export function attackContactPhase(action) {
+  if (!action?.arc) return .5;
+  return action.style === 'thrust' ? THRUST_CONTACT : ATTACK_ARCS[action.arc]?.[2] ?? .5;
+}
+
+function attackPose(weapon, action, progress) {
+  const t = clamp(progress, 0, 1);
+  if (action.style === 'thrust') {
+    const extension = action.arc ? smooth(Math.min(1, t / THRUST_CONTACT)) : t;
+    return thrustPose(weapon, action.aim, extension);
+  }
+  const arc = Object.hasOwn(ATTACK_ARCS, action.arc) ? ATTACK_ARCS[action.arc] : null;
+  if (!arc) return swingPose(weapon, action.style, action.aim, SWING.theta0 + (SWING.theta1 - SWING.theta0) * t);
+  const [start, end, contact] = arc;
+  // Hermite interpolation keeps acceleration readable and prevents a change in speed at the aim line.
+  const contactSpeed = 1.65 * Math.min(-start / contact, end / (1 - contact));
+  let angle;
+  if (t < contact) {
+    const u = t / contact;
+    angle = start * (1 - smooth(u)) + contactSpeed * contact * u * u * (u - 1);
+  } else {
+    const u = (t - contact) / (1 - contact);
+    angle = end * smooth(u) + contactSpeed * (1 - contact) * u * (1 - u) ** 2;
+  }
+  return swingPose(weapon, action.style, action.aim, angle);
+}
 export function attackStartPose(weapon, a) {
-  return a.style === 'thrust' ? thrustPose(weapon, a.aim, 0) : swingPose(weapon, a.style, a.aim, SWING.theta0);
+  return attackPose(weapon, a, 0);
 }
 export function attackEndPose(weapon, a) {
-  return a.style === 'thrust' ? thrustPose(weapon, a.aim, 1) : swingPose(weapon, a.style, a.aim, SWING.theta1);
+  return a.arc ? attackPose(weapon, a, 1) : a.style === 'thrust' ? thrustPose(weapon, a.aim, 1) : swingPose(weapon, a.style, a.aim, SWING.theta1);
 }
 
 // Simulation lash path shared by collision and the renderer. A compact, phase-shaped
 // arc keeps the tip behind the handle during preparation and releases it during the strike.
-export function lashPath(grip, tip, phase, progress, segments = 18) {
+export function lashPath(grip, tip, phase, progress, segments = 18, action = null, trim = 0) {
   const release = phase === 'active' ? smooth(clamp(progress, 0, 1))
     : phase === 'recovery' ? 1 - smooth(clamp(progress, 0, 1))
       : phase === 'windup' ? 0.12 + 0.28 * smooth(clamp(progress, 0, 1)) : 0;
   const dx = tip[0] - grip[0], dy = tip[1] - grip[1], dz = tip[2] - grip[2];
   const reach = Math.hypot(dx, dy, dz) || 1;
-  const bend = Math.min(0.42, reach * 0.22) * Math.sin(Math.PI * release);
+  let bend = Math.min(.42, reach * .22) * Math.sin(Math.PI * release);
+  const handle = action?.arc ? Math.min(.95, .19 / reach) : 0;
+  if (action?.arc) {
+    const k = clamp(progress, 0, 1), contact = attackContactPhase(action);
+    const amplitude = action.lashMotion === 'lashFlick' ? .12 : .24;
+    if (phase === 'windup') bend = amplitude * smooth(k);
+    else if (phase === 'active') bend = k < contact ? amplitude * (1 - smooth(k / contact))
+      : -.09 * smooth((k - contact) / (1 - contact));
+    else if (phase === 'recovery') bend = -.09 * (1 - smooth(k));
+  }
+  const start = trim ? Math.min(.95, trim / reach) : 0;
   return Array.from({ length: segments + 1 }, (_, i) => {
-    const t = i / segments;
-    return [grip[0] + dx * t, grip[1] + dy * t + bend * Math.sin(Math.PI * t), grip[2] + dz * t];
+    const t = start + (1 - start) * i / segments;
+    const cord = Math.max(0, (t - handle) / (1 - handle));
+    return [grip[0] + dx * t, grip[1] + dy * t + bend * Math.sin(Math.PI * cord), grip[2] + dz * t];
   });
 }
 
@@ -184,10 +246,7 @@ function rawWeaponPose(f, weapon) {
       // feints only ever reach part of the windup before they are pulled back
       return blendPose(a.from ?? g, start, smooth(clamp(k, 0, 1)));
     }
-    if (a.phase === 'active') {
-      if (a.style === 'thrust') return thrustPose(weapon, a.aim, clamp(k, 0, 1));
-      return swingPose(weapon, a.style, a.aim, SWING.theta0 + (SWING.theta1 - SWING.theta0) * clamp(k, 0, 1));
-    }
+    if (a.phase === 'active') return attackPose(weapon, a, k);
     if (a.phase === 'recovery') {
       return blendPose(a.from ?? attackEndPose(weapon, a), g, smooth(clamp(k, 0, 1)));
     }

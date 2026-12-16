@@ -539,13 +539,14 @@ export function skyEnvironment(renderer, scene, map) {
 
 // A map built offline in Blender (maps.js setting 'glb'): walls, floor, banners and gates come in one GLB. The sand
 // floor stays until the model is in, so the fight never stands on nothing; then the model's own flagstones take over.
-// Everything receives shadows; nothing in it casts (the walls would throw the whole floor into shade under one sun).
+// The lower enclosure receives shadows; only the projecting masonry and parapet cast them.
 function loadArenaModel(arena, M, floor) {
   new GLTFLoader().loadAsync(new URL('./' + M.glb, import.meta.url).href).then((g) => {
     const root = g.scene; root.rotation.y = M.glbTurn ?? 0; root.name = 'arena-model';
     root.traverse((o) => {
       if (!o.isMesh) return;
-      o.receiveShadow = true; o.castShadow = false;
+      o.receiveShadow = true;
+      o.castShadow = /^ashlar_(masonry|merlons|cornice)/.test(o.name);
       for (const m of [o.material].flat()) {
         if (m.name === 'banner_cloth') { m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true; }   // cut-out, never sorted
         if (m.map) m.map.anisotropy = 8;
@@ -576,6 +577,12 @@ export function buildArena(scene, { radius = 7.0, map = 'coliseum', hdr = false,
   // hdr: a 4k map over a tighter box, twice the texels on the fighters, so a blade or a finger throws a crisp shadow
   if (hdr) { sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -7.6, right: 7.6, top: 7.6, bottom: -7.6 }); sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.02; }
   scene.add(sun);
+  if (M.light.rim) {
+    const [color, intensity, position] = M.light.rim;
+    const rim = new THREE.DirectionalLight(color, intensity);
+    rim.position.set(...position);
+    scene.add(rim);
+  }
 
   // sand floor
   const sandTex = sandTexture(M.floor);

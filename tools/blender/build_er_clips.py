@@ -338,17 +338,22 @@ clip('cast', 1.0, [(0, GUARD, 'SINE'), (.50, CAST_GATHER, 'EXPO_IN'), (.63, CAST
 # Spear and shield: keep the shield-side shoulder forward, then push from the rear leg.
 SPEAR_GUARD = P_(dy=-.12, hips=(0, 7, 20), chest=(0, 7, 10), stride=(17, -23),
                  armR=((.27, -.23, .14), (1, -.4, -.7)), armL=SHIELD_UP)
-SPEAR_DRAW = {**SPEAR_GUARD, 'root': (0, -.055), 'dy': -.15, 'armR': ((.30, -.19, -.16), (1, -.55, -.65))}
-SPEAR_POINT = {**SPEAR_GUARD, 'root': (0, .14), 'spine': (0, 17, -5), 'chest': (0, 12, -10),
-               'armR': ((.16, -.14, .64), (1, -.65, 0))}
-SPEAR_RETRACT = {**SPEAR_GUARD, 'root': (0, .05), 'armR': ((.23, -.21, .24), (1, -.4, -.65))}
-SPEAR_SWEEP = {**SPEAR_POINT, 'chest': (-6, 12, -20), 'armR': ((-.16, -.18, .42), (.2, -1, .4))}
+SPEAR_DRAW = {**SPEAR_GUARD, 'root': (.018, -.086), 'dy': -.16, 'armR': ((.24, -.22, -.22), (1, -.68, -.58))}
+SPEAR_POINT = {**SPEAR_GUARD, 'root': (.014, .16), 'dy': -.143, 'stride': (29, -28),
+               'spine': (0, 23, -3), 'chest': (0, 9, -8), 'armR': ((.18, -.16, .66), (1, -.65, 0))}
+SPEAR_RETRACT = {**SPEAR_GUARD, 'root': (0, .084), 'dy': -.14, 'spine': (0, 15, 4),
+                 'armR': ((.27, -.22, .12), (1, -.66, -.72))}
+SPEAR_SWEEP_DRAW = {**SPEAR_GUARD, 'root': (.045, -.027), 'hips': (4, 4, 34), 'chest': (6, 4, 24),
+                    'armR': ((.41, .02, -.10), (1, -.4, -.35))}
+SPEAR_SWEEP_HIT = {**SPEAR_GUARD, 'root': (-.055, .04), 'hips': (-3, 8, -5), 'chest': (-5, 9, -28),
+                   'armR': ((.21, -.095, .53), (1, -.6, .18))}
+SPEAR_SWEEP = {**SPEAR_SWEEP_HIT, 'root': (-.07, .055), 'chest': (-8, 11, -32),
+               'armR': ((-.16, -.18, .42), (.2, -1, .4))}
 clip('spear:stanceBlade', 1, [(0, SPEAR_GUARD, 'SINE'), (1, SPEAR_GUARD, 'SINE')], role='stance', loop=True)
-clip('spear:block', .3, [(0, SPEAR_GUARD, 'SINE'), (.3, {**BLOCK, 'armR': SPEAR_GUARD['armR']}, 'SINE')], role='guard')
 clip('spear:swordT', .83, [(0, SPEAR_GUARD, 'SINE'), (.26, SPEAR_DRAW, 'SINE'), (.38, SPEAR_POINT, 'EXPO_IN'),
                          (.48, SPEAR_RETRACT, 'QUAD_OUT'), (.83, SPEAR_GUARD, 'SINE')],
      marks=dict(load=.26/.83, contact=.38/.83, end=.48/.83))
-clip('spear:swordS', .94, [(0, SPEAR_GUARD, 'SINE'), (.30, SPEAR_DRAW, 'SINE'), (.43, SPEAR_POINT, 'EXPO_IN'),
+clip('spear:swordS', .94, [(0, SPEAR_GUARD, 'SINE'), (.30, SPEAR_SWEEP_DRAW, 'SINE'), (.43, SPEAR_SWEEP_HIT, 'EXPO_IN'),
                          (.59, SPEAR_SWEEP, 'QUAD_OUT'), (.94, SPEAR_GUARD, 'SINE')],
      marks=dict(load=.30/.94, contact=.43/.94, end=.59/.94))
 for name in ['walkF', 'walkB', 'strafeL', 'strafeR']:
@@ -359,15 +364,29 @@ for name in ['walkF', 'walkB', 'strafeL', 'strafeR']:
 # Lash: close flick from a tucked elbow, straight extension at distance, and heavier chain recovery.
 LASH_GUARD = P_(dy=-.09, hips=(0, 6, 17), chest=(0, 6, 9), armL=SHIELD_UP,
                 armR=((.34, -.34, .14), (1, -.5, -.6)))
-LASH_FLICK = {**LASH_GUARD, 'chest': (3, 6, 13), 'armR': ((.33, -.15, .06), (1, -.65, -.35))}
-LASH_REACH = {**LASH_SEND, 'armL': SHIELD_UP, 'root': (0, .11), 'chest': (-5, 11, -9)}
+LASH_FLICK = {**LASH_GUARD, 'root': (.025, -.019), 'chest': (4, 4, 13), 'armR': ((.31, -.16, .03), (1, -.65, -.35))}
+FLICK_SEND = {**LASH_GUARD, 'root': (.01, .024), 'chest': (-3, 7, -3), 'armR': ((.25, -.17, .45), (1, -.63, .17))}
+FLICK_FOLD = {**LASH_GUARD, 'root': (-.008, .027), 'chest': (1, 8, -7), 'armR': ((.22, -.29, .22), (1, -.65, -.2))}
+SWEEP_COIL = {**LASH_GUARD, 'root': (.074, -.044), 'hips': (5, 6, 27), 'spine': (8, 7, 19),
+              'chest': (6, 2, 26), 'armR': ((.38, .12, -.20), (1, -.6, -.42))}
+SWEEP_SEND = {**LASH_SEND, 'root': (-.061, .055), 'armL': SHIELD_UP, 'hips': (-5, 8, -8),
+              'chest': (-10, 8, -20), 'armR': ((.16, -.11, .53), (1, -.65, .15))}
+SWEEP_FOLD = {**SWEEP_SEND, 'root': (-.086, .043), 'chest': (-10, 10, -29),
+              'armR': ((-.17, -.22, .37), (.4, -.8, .12))}
+REACH_COIL = {**LASH_GUARD, 'root': (.034, -.093), 'dy': -.102, 'hips': (1, 6, 21),
+              'chest': (3, -4, 26), 'armR': ((.38, .27, -.17), (1, -.35, -.45))}
+LASH_REACH = {**LASH_SEND, 'armL': SHIELD_UP, 'root': (.008, .13), 'stride': (24, -20),
+              'spine': (0, 14, 6), 'chest': (-4, 12, -7), 'armR': ((.17, -.015, .61), (1, -.6, .12))}
 CHAIN_FOLLOW = {**LASH_FOLD, 'root': (0, .12), 'dy': -.13, 'hips': (-6, 9, -20),
                 'chest': (-9, 14, -26), 'armR': ((-.12, -.29, .35), (.3, -.8, .2)), 'armL': SHIELD_UP}
 clip('lash:stanceBlade', 1, [(0, LASH_GUARD, 'SINE'), (1, LASH_GUARD, 'SINE')], role='stance', loop=True)
-clip('lashFlick', .49, [(0, LASH_GUARD, 'SINE'), (.13, LASH_FLICK, 'SINE'), (.19, LASH_SEND, 'EXPO_IN'),
-                       (.27, LASH_FOLD, 'QUAD_OUT'), (.49, LASH_GUARD, 'SINE')],
+clip('lashFlick', .49, [(0, LASH_GUARD, 'SINE'), (.13, LASH_FLICK, 'SINE'), (.19, FLICK_SEND, 'EXPO_IN'),
+                       (.27, FLICK_FOLD, 'QUAD_OUT'), (.49, LASH_GUARD, 'SINE')],
      marks=dict(load=.13/.49, contact=.19/.49, end=.27/.49))
-clip('lashReach', .68, [(0, LASH_GUARD, 'SINE'), (.20, LASH_LOAD, 'SINE'), (.28, LASH_REACH, 'EXPO_IN'),
+clip('lashSweep', .60, [(0, LASH_GUARD, 'SINE'), (.17, SWEEP_COIL, 'EXPO_IN'), (.24, SWEEP_SEND, 'QUAD_OUT'),
+                        (.37, SWEEP_FOLD, 'SINE'), (.60, LASH_GUARD, 'SINE')],
+     marks=dict(load=.17/.60, contact=.24/.60, end=.37/.60))
+clip('lashReach', .68, [(0, LASH_GUARD, 'SINE'), (.20, REACH_COIL, 'SINE'), (.28, LASH_REACH, 'EXPO_IN'),
                        (.38, LASH_FOLD, 'QUAD_OUT'), (.68, LASH_GUARD, 'SINE')],
      marks=dict(load=.20/.68, contact=.28/.68, end=.38/.68))
 for name in ['lashFlick', 'lashSweep', 'lashReach']:
@@ -386,6 +405,22 @@ clip('staff:stanceBlade', 1, [(0, STAFF_GUARD, 'SINE'), (1, STAFF_GUARD, 'SINE')
 clip('staff:cast', 1.24, [(0, STAFF_GUARD, 'SINE'), (.29, CHARGE, 'SINE'), (.67, HOLD_CHARGE, 'SINE'),
                         (.78, CAST_SEND, 'EXPO_IN'), (.92, CAST_SETTLE, 'QUAD_OUT'), (1.24, STAFF_GUARD, 'SINE')],
      marks=dict(load=.67/1.24, contact=.78/1.24, end=.92/1.24))
+STAFF_SET = {**STAFF_GUARD, 'root': (0, -.055), 'dy': -.08, 'hips': (0, 2, -12), 'spine': (-3, -9, 16),
+             'armL': ((-.36, .39, .14), (-1, -.3, -.45))}
+STAFF_DROP = {**STAFF_GUARD, 'root': (0, .085), 'dy': -.17, 'stride': (25, -22),
+              'hips': (0, 8, -3), 'spine': (0, 22, -4), 'chest': (0, 13, -3),
+              'armL': ((-.19, -.29, .49), (-1, -.6, .14))}
+STAFF_SWELL = {**STAFF_GUARD, 'root': (0, .055), 'dy': -.121, 'spine': (0, 18, 0),
+               'armL': ((-.24, -.19, .32), (-1, -.75, .12))}
+clip('staff:castGround', 1.37, [(0, STAFF_GUARD, 'SINE'), (.28, STAFF_SET, 'SINE'), (.69, STAFF_SET, 'EXPO_IN'),
+                                (.83, STAFF_DROP, 'QUAD_OUT'), (1.03, STAFF_SWELL, 'SINE'), (1.37, STAFF_GUARD, 'SINE')],
+     marks=dict(load=.69/1.37, contact=.83/1.37, end=1.03/1.37))
+WARD_DRAW = {**STAFF_GUARD, 'dy': -.052, 'spine': (4, 6, -8), 'armL': ((-.12, .09, .37), (-1, -.55, -.52))}
+WARD_OPEN = {**STAFF_GUARD, 'dy': -.017, 'spine': (-2, -5, -4), 'chest': (-4, -2, -7),
+             'armL': ((-.33, .28, .22), (-1, -.4, .15))}
+clip('staff:castWard', 1.12, [(0, STAFF_GUARD, 'SINE'), (.48, WARD_DRAW, 'SINE'), (.65, WARD_OPEN, 'QUAD_OUT'),
+                             (.81, WARD_DRAW, 'SINE'), (1.12, STAFF_GUARD, 'SINE')],
+     marks=dict(load=.48/1.12, contact=.65/1.12, end=.81/1.12))
 
 # An axe cuts with a high elbow and checks the head on the way back.
 # A hammer loads deeper and finishes lower with the weight over its lead leg.
@@ -468,6 +503,38 @@ BUCKLE = P_(dy=-.26, spine=(8, 24, -6), chest=(6, 14, -4), head=(14, 20, 0), arm
 SLUMP = P_(dy=-.48, spine=(14, 55, -10), chest=(8, 22, -6), head=(18, 30, 0), armR=((.30, -.60, .20), (1, -.4, .2)),
            armL=((-.30, -.58, .24), (-1, -.4, .2)), thighL=(0, -100, 0), shinL=(0, 140, 0), thighR=(0, -60, 0), shinR=(0, 120, 0))
 clip('death', 1.2, [(0, GUARD, 'QUAD_OUT'), (.25, BUCKLE, 'SINE'), (.80, SLUMP, 'QUAD_IN'), (1.2, SLUMP, 'LINEAR')], role='death')
+
+# Draw from high on the weapon side and finish across the opposite hip. The one-hand
+# fighter turns freely, the shielded draw stays to the side, and the greatblade loads the rear knee.
+for prefix, guard, travel, reach, depth, total in [
+    ('1h:', {**GUARD, 'armL': OFF_G}, .115, .59, .104, .76),
+    ('', GUARD, .075, .55, .112, .84),
+    ('2h:', GUARD2, .17, .62, .155, 1.26),
+]:
+    two = prefix == '2h:'
+    off = guard['armL']
+    draws = ((.23, .36, -.105), (1, -.13, -.48))
+    draw = {**guard, 'root': (.04, -.065 if two else -.034), 'dy': -depth * .53,
+            'hips': (3, 4, 27 if two else 18), 'spine': (8, -3, 27 if two else 19), 'chest': (5, -4, 17),
+            'armR': draws, 'armL': ((.12, .28, -.05), (-1, -.2, -.45)) if two else off}
+    cut = {**guard, 'root': (-.042, travel), 'dy': -depth, 'hips': (-4, 9, -16),
+           'spine': (-8, 17 if two else 11, -15), 'chest': (-7, 7, -12), 'stride': (27 if two else 19, -16),
+           'armR': ((.09, -.095, reach), (1, -.72, 0)),
+           'armL': ((-.03, -.17, reach - .065), (-1, -.6, 0)) if two else off}
+    across = {**cut, 'root': (-.055, travel * 1.08), 'dy': -depth * .97,
+              'spine': (-10, 18 if two else 13, -23), 'chest': (-8, 9, -19),
+              'armR': ((-.29, -.28, .35), (.4, -.75, .2)),
+              'armL': ((-.37, -.30, .30), (-.5, -.7, .2)) if two else off}
+    load, contact, settle = (.43, .59, .77) if two else (.38, .53, .71)
+    clip(prefix + 'swordD', total, [(0, guard, 'SINE'), (total * .26, draw, 'SINE'),
+         (total * load, {**draw, 'dy': draw['dy'] - .022}, 'EXPO_IN'),
+         (total * contact, cut, 'QUAD_OUT'), (total * settle, across, 'SINE'), (total, guard, 'SINE')],
+         marks=dict(load=load, contact=contact, end=settle))
+
+for family, guard in [('lash', LASH_GUARD), ('spear', SPEAR_GUARD)]:
+    raised = {**guard, 'armL': SHIELD_UP, 'dy': guard['dy'] - .035,
+              'spine': (2, 9, 9), 'chest': (1, 5, 8)}
+    clip(family + ':block', .32, [(0, guard, 'QUAD_OUT'), (.32, raised, 'SINE')], role='guard')
 
 # ---------------------------------------------------------------- blender rig + keys
 for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)

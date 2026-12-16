@@ -40,7 +40,11 @@ export function stand(p, snap, off = false) {
     cap = Math.min(cap, Math.sqrt(reach * reach - flat) - h[1]);
     lift = Math.min(lift, cap, d2 * d2 > flat ? Math.sqrt(d2 * d2 - flat) - h[1] : 0);
   }
-  lift = off ? 0 : Math.max(0, Math.min(STAND.maxLift, lift));
+  const action = snap.action;
+  const phase = Math.max(0, Math.min(1, (action?.t ?? 0) / Math.max(.001, action?.dur ?? 1)));
+  const committed = action && ['attack', 'counter', 'bash', 'shoot'].includes(action.kind);
+  const sink = !committed ? 0 : action.phase === 'windup' ? phase : action.phase === 'active' ? 1 : 1 - phase;
+  lift = off ? 0 : Math.max(0, Math.min(STAND.maxLift, lift)) * (1 - .85 * sink);
   // the lift glides: a stride that changes which leg limits it must not pop the body up or down
   const id = snap.id ?? 'x', last = LAST[id] ?? lift;
   lift = LAST[id] = Math.max(0, Math.min(cap, last + Math.max(-0.006, Math.min(0.006, lift - last))));

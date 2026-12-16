@@ -76,23 +76,27 @@ export class CombatFX {
   }
 
   // ---- the moments ----
-  hit(at, { held = false, element = 'none', heavy = 1 } = {}) {
+  hit(at, { held = false, element = 'none', heavy = 1, form = 'edge' } = {}) {
     const rot = Math.random() * TAU;
     if (held) {
       // the armour took it: a hard white-gold flash, a ring off the plate, no cut
       this.sprite(at, GLOW, '#fff0c8', { size: 0.22 * heavy, grow: 1.8, dur: 0.14 });
       this.ring(at, '#ffd98a', { size: 0.06, grow: 4, dur: 0.2, alpha: 0.7 });
     } else {
-      this.sprite(at, GLOW, '#ff6040', { size: 0.26 * heavy, grow: 1.7, dur: 0.16, alpha: 0.9 });
-      this.sprite(at, CUT, '#ffe6d8', { size: 0.42 * heavy, grow: 1.25, dur: 0.22, rot });
+      this.sprite(at, GLOW, '#ff6040', { size: 0.21 * heavy, grow: 1.7, dur: 0.12, alpha: 0.84 });
+      if (form === 'edge' || form === 'lash') {
+        this.sprite(at, CUT, '#ffe6d8', { size: 0.34 * heavy, grow: 1.25, dur: 0.14, rot });
+      } else if (form === 'blunt' && heavy > 1.15) {
+        this.ring(at, '#e6ba88', { size: .13, grow: 3.2, dur: .19, alpha: .48 });
+      }
     }
     if (element === 'fire') this.sprite(at, GLOW, '#ff7a1a', { size: 0.4, grow: 2.2, dur: 0.35, alpha: 0.8 });
     if (element === 'frost') { this.sprite(at, STAR, '#bfefff', { size: 0.35, grow: 1.4, dur: 0.3, alpha: 0.9, rot }); this.ring(at, '#9fe3ff', { size: 0.08, grow: 4, dur: 0.35, alpha: 0.6 }); }
   }
-  block(at, { shieldNormal = null, parry = false, weapon = false } = {}) {
+  block(at, { shieldNormal = null, parry = false, weapon = false, timber = false, power = .45 } = {}) {
     if (weapon) return this.clash(at, parry);
-    this.sprite(at, GLOW, '#ffd27a', { size: 0.25, grow: 1.8, dur: 0.15 });
-    this.ring(at, parry ? '#fff6d8' : '#ffc860', { size: 0.12, grow: parry ? 6 : 4.5, dur: parry ? 0.32 : 0.24, normal: shieldNormal, alpha: parry ? 1 : 0.75 });
+    this.sprite(at, GLOW, timber ? '#dfb77d' : '#ffd27a', { size: .12 + power * .24, grow: 1.8, dur: .13, alpha: timber ? .64 : .94 });
+    if (!timber || parry) this.ring(at, parry ? '#fff6d8' : '#ffc860', { size: 0.10, grow: parry ? 5 : 3.5, dur: parry ? 0.26 : 0.18, normal: shieldNormal, alpha: parry ? .92 : .58 });
     if (parry) this.sprite(at, STAR, '#ffffff', { size: 0.55, grow: 1.3, dur: 0.22, rot: Math.random() * TAU });
   }
   glint(at) { this.sprite(at, GLOW, '#ffd27a', { size: 0.16, grow: 1.5, dur: 0.12 }); }
@@ -128,9 +132,10 @@ export class CombatFX {
     // Draw only samples belonging to this swing. A fresh ribbon starts at the weapon.
     for (let i = T.N - 1; i > 0; i--) { T.base[i] = T.base[i - 1]; T.tip[i] = T.tip[i - 1]; T.age[i] = T.age[i - 1] + dt; }
     if (live && pose?.weapon) {
-      const wa = pose.weapon.a, wb0 = pose.weapon.b, sword = /sword|sabre|saber|rapier|katana/.test(snap.loadout?.weapon ?? '');
-      const wb = sword ? wb0.map((v,i) => v + (v-wa[i])*.17) : wb0;
-      const f = Math.max(0.3, (strike?.[0] ?? 0.4) - (sword ? .14 : 0));
+      const wa = pose.weapon.a, wb = pose.weapon.b;
+      const thrust = a.style === 'thrust';
+      const f = Math.max(thrust ? .83 : .35, strike?.[0] ?? .4);
+      T.duration = thrust ? .075 : lashNodes?.length ? .105 : a.style === 'overhead' ? .16 : .125;
       T.base[0] = [wa[0] + (wb[0] - wa[0]) * f, wa[1] + (wb[1] - wa[1]) * f, wa[2] + (wb[2] - wa[2]) * f];
       T.tip[0] = [...wb];
       if (lashNodes?.length > 2) {
@@ -144,7 +149,7 @@ export class CombatFX {
     T.mesh.geometry.setDrawRange(0, Math.max(0, (T.count ?? 0) - 1) * 6);
     const P = T.mesh.geometry.attributes.position.array, C = T.mesh.geometry.attributes.color.array;
     for (let i = 0; i < T.N; i++) {
-      const fade = Math.max(0, 1 - T.age[i] / .15) ** 1.6;
+      const fade = Math.max(0, 1 - T.age[i] / (T.duration ?? .13)) ** 1.6;
       P.set(T.base[i], i * 6); P.set(T.tip[i], i * 6 + 3);
       C[i * 6] = T.col.r * fade * 0.25; C[i * 6 + 1] = T.col.g * fade * 0.25; C[i * 6 + 2] = T.col.b * fade * 0.25;   // dim at the inner edge
       C[i * 6 + 3] = T.col.r * fade; C[i * 6 + 4] = T.col.g * fade; C[i * 6 + 5] = T.col.b * fade;                   // bright at the tip

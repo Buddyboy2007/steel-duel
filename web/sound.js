@@ -206,6 +206,47 @@ function roar({ dur = 1, vol = .35, at = 0, top = 900 } = {}) {
 
 // the effects the match actually makes
 export const sfx = {
+  meleeImpact({ power, form, surface, glance, parry, heavy }) {
+    if (!ready()) return;
+    const metalSurface = ['armor', 'weapon', 'metal', 'gem'].includes(surface);
+    const cutting = form === 'edge' || form === 'lash';
+    const sharp = parry ? 1.32 : glance ? .78 : 1;
+    const weight = (.45 + .55 * power) * (glance ? .63 : 1);
+    const attackFreq = metalSurface ? 4600 : surface === 'wood' ? 2400 : cutting ? 3200 : 1900;
+    crack(.67 * weight, 0, attackFreq * sharp);
+    if (metalSurface) {
+      const pitch = surface === 'gem' ? 930 : surface === 'weapon' ? 650 : 420;
+      metal({ base: pitch * sharp, vol: (.14 + .15 * power) * weight, decay: glance ? .38 : .58 + .26 * power, send: .38, bright: .86 });
+      burst({ dur: .074 + power * .07, freq: 2700, q: .85, vol: .22 * weight, sweep: .46, send: .27 });
+    } else {
+      const middle = surface === 'wood' ? 360 : cutting ? 930 : 510;
+      burst({ dur: .115 + power * .11, freq: middle, q: .84, vol: .59 * weight, sweep: .53, drive: .48, send: .34 });
+    }
+    if (!glance && !parry) {
+      tone({ f0: (cutting ? 173 : 138) - 29 * power, f1: 65 - 24 * power,
+        dur: .16 + .30 * power, vol: (metalSurface ? .44 : .58) * weight, send: .27 });
+      if (heavy) {
+        burst({ dur: .29, freq: 205, q: .66, vol: .37 * weight, sweep: .55, attack: .012, at: .006, send: .46 });
+        clatter(4, .14, .039 * weight, .035);
+      }
+    }
+    if (form === 'chain') clatter(3, .12, .065 * weight, .024);
+  },
+  weaponRelease(weapon, action) {
+    const category = weapon?.category;
+    if (category === 'whip') {
+      const chain = weapon.id === 'chainwhip';
+      const span = action.lashMotion === 'lashFlick' ? .032 : action.lashMotion === 'lashReach' ? .09 : .061;
+      swish({ mass: chain ? 1.2 : .55, vol: chain ? .24 : .19 });
+      burst({ dur: .04, freq: chain ? 2900 : 5200, q: .72, vol: .35, attack: .001, at: span, send: .19 });
+      if (chain) clatter(4, .14, .068, .026);
+    } else if (action.style === 'thrust') {
+      burst({ dur: .14, freq: 1560, q: .85, vol: .26, sweep: .58, attack: .015, send: .28 });
+    } else if ((weapon?.mass ?? 0) >= 2.5) {
+      swish({ mass: weapon.mass, vol: .34 });
+      burst({ dur: .22, freq: 395, q: .66, vol: .25, sweep: .75, attack: .026, send: .24 });
+    } else this.swing(weapon?.mass ?? 1.5);
+  },
   // a kick, punch or shield bash landing on the body
   kick() {
     if (sample('kick', 0.85)) return;
@@ -382,7 +423,8 @@ const PROG = [[38, [50, 53, 57, 62]], [34, [50, 53, 58, 62]], [31, [50, 55, 58, 
 const OST = [62, 63, 62, 60, 62, 65, 63, 62];   // the ostinato over each chord, transposed by its root
 function musicInit() {
   if (mus || !ensure() || MUSIC_OFF) return mus;
-  const out = ctx.createGain(); out.gain.value = 0; out.connect(master);
+  const out = ctx.createGain(), duck = ctx.createGain(); out.gain.value = 0;
+  out.connect(duck); duck.connect(master);
   // a long, dark reverb: decaying noise as an impulse response
   const rv = ctx.createConvolver(), L = ctx.sampleRate * 3.2, ir = ctx.createBuffer(2, L, ctx.sampleRate);
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < L; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / L) ** 2.6; }
@@ -397,7 +439,7 @@ function musicInit() {
   const wsrc = ctx.createBufferSource(); wsrc.buffer = noiseBuf; wsrc.loop = true;
   const wF = ctx.createBiquadFilter(); wF.type = 'bandpass'; wF.frequency.value = 420; wF.Q.value = 0.7; wsrc.connect(wF); wF.connect(wind); wsrc.start();
   const wl = ctx.createOscillator(), wlG = ctx.createGain(); wl.frequency.value = 0.09; wlG.gain.value = 260; wl.connect(wlG); wlG.connect(wF.frequency); wl.start();
-  mus = { out, pad, drone, drums, strings, wind, dOsc, mode: 'off', heat: 0, beat: 0, next: 0, bar: 0, chord: 0, bpm: 84 };
+  mus = { out, duck, pad, drone, drums, strings, wind, dOsc, mode: 'off', heat: 0, beat: 0, next: 0, bar: 0, chord: 0, bpm: 84 };
   setInterval(musicTick, 60);
   return mus;
 }
@@ -460,6 +502,14 @@ export const music = {
     if (m === 'finale') { mus.chord = 0; drum(ctx.currentTime + 0.05, 1, true); }
   },
   heat(k) { if (mus) mus.heat = Math.min(1, mus.heat + k); },
+  duck(power) {
+    if (!mus || power < .52 || ctx.state !== 'running') return;
+    const t = ctx.currentTime, gain = mus.duck.gain;
+    if (typeof gain.cancelAndHoldAtTime === 'function') gain.cancelAndHoldAtTime(t);
+    else gain.cancelScheduledValues(t);
+    gain.linearRampToValueAtTime(1 - power * .42, t + .008);
+    gain.linearRampToValueAtTime(1, t + .24);
+  },
   // the killing blow: one huge drum, then the drums drop out for a breath
   stinger() { if (!mus) return; const t = ctx.currentTime + 0.02; drum(t, 1.2, true); drum(t + 0.09, 0.8, true); mus.heat = 0; ramp(mus.drums.gain, 0, 0.2); setTimeout(() => mus.mode === 'fight' && ramp(mus.drums.gain, 1, 2), 2600); },
 };

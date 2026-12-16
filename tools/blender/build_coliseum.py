@@ -106,11 +106,11 @@ def floor_maps(size=2048, seed=13):
         n = value_noise(size, size, cells, oct_, sd); return np.clip((n - lo) / (hi - lo), 0, 1)
     gold = stain(7, 5, seed + 3, 0.56, 0.70) * (0.75 + 0.5 * value_noise(size, size, 90, 2, seed + 4))
     moss = stain(9, 5, seed + 5, 0.60, 0.74) * (0.6 + 0.8 * value_noise(size, size, 120, 2, seed + 6))
-    dirt = stain(5, 4, seed + 7, 0.52, 0.75)
+    dirt = stain(7, 5, seed + 7, 0.48, 0.73)
     gold = np.clip(gold, 0, 1)[..., None]; moss = np.clip(moss, 0, 1)[..., None]; dirt = dirt[..., None]
     rgb = rgb * (1 - 0.62 * gold) + np.array([0.70, 0.56, 0.24]) * 0.62 * gold
     rgb = rgb * (1 - 0.55 * moss) + np.array([0.42, 0.44, 0.20]) * 0.55 * moss
-    rgb = rgb * (1 - 0.25 * dirt)
+    rgb = rgb * (1 - 0.32 * dirt)
     # hairline cracks: short wandering polylines
     crack = np.zeros((size, size))
     for _ in range(220):
@@ -226,7 +226,7 @@ def hsv(h, s, v):
 # ------------------------------------------------------------------ the floor: flagstones in concentric courses
 def build_floor():
     bm = bmesh.new(); col = bm.loops.layers.color.new('Col'); uv = bm.loops.layers.uv.new('UVMap')
-    gap = 0.014
+    gap = 0.009
     moss = lambda x, y: (math.sin(x * 1.3 + 2) * math.sin(y * 1.1 - 1) + math.sin(x * 0.37 - y * 0.53) * 0.8)
     inlays = [2.90, 5.20, 7.02]
     # course edges: a medallion, then ~0.5 m courses with the brass inlays falling in the joints between them
@@ -257,7 +257,7 @@ def build_floor():
                 p = lp.vert.co
                 edge = lp.vert is not c
                 m = max(0, moss(p.x, p.y)) * (0.35 if edge else 0.05) * (0.4 + 0.6 * min(1, math.hypot(p.x, p.y) / 7))
-                wear = 1.06 if not edge else 0.90
+                wear = 1.02 if not edge else .88
                 rgb = [base[k] * wear for k in range(3)]
                 rgb = [rgb[0] * (1 - m) + 0.16 * m, rgb[1] * (1 - m) + 0.20 * m, rgb[2] * (1 - m) + 0.09 * m]
                 lp[col] = (*srgb2lin(rgb), 1); lp[uv].uv = (p.x / FLOOR_M + 0.5, p.y / FLOOR_M + 0.5)
@@ -377,12 +377,12 @@ def place_flat(a, d, s, z):
     return Vector((d * c - s * sn, d * sn + s * c, z))
 
 def arch_window(bm, mats_i, a, r, sill, w, h, frame=0.11, proud=0.05):
-    # mats_i = (opening, surround): the opening is the recess (blind) or the sky material (open arcade)
-    """A blind arched window: a near-black recess with a dressed-stone surround and a sill."""
+    """Dressed-stone surround and reveal, with a recess in the lower tier only."""
     rec, dressed = mats_i
     pts = arch_outline(w, h)
-    vs = [bm.verts.new(place(a, r - 0.004, s, sill + z)) for s, z in pts]
-    f = bm.faces.new(vs[::-1]); f.material_index = rec
+    if rec is not None:
+        vs = [bm.verts.new(place(a, r - 0.004, s, sill + z)) for s, z in pts]
+        f = bm.faces.new(vs[::-1]); f.material_index = rec
     # surround: voussoir blocks round the head, jambs down the sides
     o = arch_outline(w + 2 * frame, h + frame)
     inn = pts
@@ -394,7 +394,8 @@ def arch_window(bm, mats_i, a, r, sill, w, h, frame=0.11, proud=0.05):
         fv = [bm.verts.new(p) for p in q]; ff = bm.faces.new(fv); ff.material_index = dressed
         # reveal: the thickness of the frame back to the wall
         for p0, p1 in ((q[0], q[1]),):
-            back0 = place(a, r - 0.004, *inn[i]); back1 = place(a, r - 0.004, *inn[j])
+            depth = -0.004 if rec is not None else 0.32
+            back0 = place(a, r + depth, *inn[i]); back1 = place(a, r + depth, *inn[j])
             back0.z += sill; back1.z += sill
             rv = [bm.verts.new(p) for p in (p1, p0, back0, back1)]; fr = bm.faces.new(rv); fr.material_index = dressed
     # sill
@@ -408,12 +409,40 @@ def box(bm, mi, a, r, s0, s1, z0, z1, depth, flat=False):
     for q in ((4, 5, 6, 7), (7, 6, 2, 3), (4, 0, 1, 5), (5, 1, 2, 6), (0, 4, 7, 3)):
         f = bm.faces.new([v[k] for k in q]); f.material_index = mi
 
+
+def build_arcade(slots, sill, width, height):
+    """Masonry around real openings, continuous across neighboring window bays."""
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new('UVMap')
+    col = bm.loops.layers.color.new('Col')
+    half_bay = TAU * R_UP / (2 * slots)
+    arch = sorted(arch_outline(width, height)[2:])
+    for i in range(slots):
+        a = (i + 0.25) * TAU / slots
+
+        def course(left, right, low, high):
+            coords = [(left, low[0]), (right, low[1]), (right, high[1]), (left, high[0])]
+            face = bm.faces.new([bm.verts.new(place(a, R_UP, s, z)) for s, z in coords[::-1]])
+            for loop, (s, z) in zip(face.loops, coords[::-1]):
+                loop[uv].uv = ((a * R_UP + s) / 2, z / 2)
+                tone = .77 + .17 * (z - H_LOW) / (H_UP - H_LOW) + .06 * math.sin(a * 13 + z)
+                loop[col] = (*srgb2lin((tone, tone * .99, tone * .98)), 1)
+
+        course(-half_bay, -width / 2, (H_LOW, H_LOW), (H_UP, H_UP))
+        course(width / 2, half_bay, (H_LOW, H_LOW), (H_UP, H_UP))
+        for (s0, z0), (s1, z1) in zip(arch, arch[1:]):
+            course(s0, s1, (sill + z0, sill + z1), (H_UP, H_UP))
+            course(s0, s1, (H_LOW, H_LOW), (sill, sill))
+    obj('ashlar_wall_up', bm, [MAT['brick']])
+
+
 def build_walls():
     ring_wall('ashlar_wall_low', R_WALL, -0.05, H_LOW, MAT['brick'], skip=in_gate)
     band('ashlar_plinth', R_WALL, -0.05, 0.42, 0.07, MAT['dressed'], skip=lambda a: gate_s(a) < GATE_W / 2 + 0.05)
     band('ashlar_string', R_WALL, H_LOW - 0.22, H_LOW, 0.22, MAT['dressed'])
     annulus('ashlar_walk', R_WALL, R_UP, H_LOW, MAT['dressed'])
-    ring_wall('ashlar_wall_up', R_UP, H_LOW, H_UP, MAT['brick'])
+    up_slots, upper_sill = 40, H_LOW + 0.55
+    build_arcade(up_slots, upper_sill, 0.78, 2.15)
     band('ashlar_cornice', R_UP, H_UP - 0.25, H_UP, 0.20, MAT['dressed'])
     # parapet with merlons
     bm = bmesh.new()
@@ -428,11 +457,10 @@ def build_walls():
         a = (i + 0.5) / low_slots * TAU
         if in_gate(a, 0.6): continue
         if i % 2 == 0: arch_window(bm, (0, 1), a, R_WALL, 1.55, 0.62, 1.45)
-    up_slots = 40
     for i in range(up_slots):
         a = (i + 0.25) / up_slots * TAU
-        arch_window(bm, (2, 1), a, R_UP, H_LOW + 0.55, 0.78, 2.15, frame=0.12, proud=0.06)
-    obj('ashlar_windows', bm, [MAT['recess'], MAT['dressed'], MAT['sky']])
+        arch_window(bm, (None, 1), a, R_UP, upper_sill, 0.78, 2.15, frame=0.12, proud=0.06)
+    obj('ashlar_windows', bm, [MAT['recess'], MAT['dressed']])
 
 # ------------------------------------------------------------------ banners on the lower wall
 def build_banners():
@@ -550,6 +578,68 @@ def build_gates():
             bar(-half_w + 0.02, half_w - 0.02, zz - 0.035, zz + 0.035, 0.05)
         obj(f'ashlar_gate{gi}_portcullis', bm, [MAT['iron']])
 
+def build_masonry():
+    """Layer the ring wall with pier blocks, carved reliefs and stone wardens beside the gates."""
+    cut_stone = material('cut sandstone', color=(.47, .425, .35), rough=.94, vcol=True)
+    aged_stone = material('weathered statue', color=(.46, .43, .36), rough=.96, vcol=True)
+    bm = bmesh.new()
+    layer = bm.loops.layers.color.new('Col')
+    for i in range(16):
+        a = (i+.13) / 16 * TAU
+        if in_gate(a, .55):
+            continue
+        for width, low, high, depth in [(.31, .03, .26, .26), (.24, .26, .45, .19),
+                                        (.17, .45, H_LOW-.49, .14), (.24, H_LOW-.49, H_LOW-.31, .23)]:
+            box(bm, 0, a, R_WALL, -width, width, low, high, depth)
+        for j in range(1, 6):
+            y = .45 + j * .43
+            box(bm, 0, a, R_WALL, -.175, .175, y, y+.04, .153)
+    for face in bm.faces:
+        for loop in face.loops:
+            z = loop.vert.co.z
+            tint = .72 + .22 * min(1, max(0, z) / 2.5)
+            loop[layer] = (tint, tint*.98, tint*.93, 1)
+    obj('ashlar_masonry_piers', bm, [cut_stone])
+
+    bm = bmesh.new(); layer = bm.loops.layers.color.new('Col')
+    rng = random.Random(906)
+    for gate in GATES:
+        for offset in (-.27, .27):
+            a = gate + offset
+            r = R_WALL - .13
+            box(bm, 0, a, r, -.36, .36, .02, .19, .47)
+            box(bm, 0, a, r, -.29, .29, .19, .38, .40)
+            # A hooded sandstone figure with a pleated robe and a worn shield in front.
+            center_r = r-.20
+            rings = []
+            for z, width, depth in [(.38,.23,.14), (.61,.205,.13), (.99,.168,.112),
+                                    (1.30,.14,.108), (1.64,.22,.111), (1.72,.14,.103),
+                                    (1.76,.089,.084), (1.94,.108,.100), (2.08,.056,.063), (2.118,.012,.014)]:
+                ring = []
+                for k in range(16):
+                    u = k/16 * TAU
+                    scallop = 1 + .11 * math.cos(u*6) if z < 1.5 else 1
+                    ring.append(bm.verts.new(place(a, center_r + math.cos(u)*depth*scallop,
+                                                  math.sin(u)*width*scallop, z)))
+                rings.append(ring)
+            for band0, band1 in zip(rings,rings[1:]):
+                for k in range(16):
+                    j = (k+1)%16
+                    bm.faces.new((band0[k],band0[j],band1[j],band1[k]))
+            for width, low, high, stand in [(.16,.89,1.48,.29), (.12,.80,.90,.27), (.12,1.47,1.56,.26)]:
+                box(bm, 0, a, center_r, -width+.05, width+.05, low, high, stand)
+            box(bm, 0, a, center_r-.29, .015, .085, 1.13, 1.23, .025)  # worn relief on shield
+            box(bm, 0, a, center_r, -.22, -.19, .49, 1.58, .205)       # stone sword
+            box(bm, 0, a, center_r, -.27, -.145, 1.40, 1.445, .22)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for face in bm.faces:
+        shade = rng.uniform(.84, .97)
+        for loop in face.loops:
+            z = loop.vert.co.z
+            stain = shade * (.77 + .23 * min(1, z/1.7))
+            loop[layer] = (stain, stain*.99, stain*.93, 1)
+    obj('ashlar_masonry_wardens', bm, [aged_stone])
+
 def build_growth():
     """Cluster low weeds around the outer paving and hang ivy below the wall ledge."""
     rng = random.Random(411)
@@ -597,7 +687,7 @@ def build_growth():
                      hsv(rng.uniform(.16, .25), rng.uniform(.29, .56), rng.uniform(.13, .34)))
     obj('ashlar_growth', bm, [growth])
 
-build_floor(); build_walls(); build_banners(); build_gates(); build_growth()
+build_floor(); build_walls(); build_banners(); build_gates(); build_masonry(); build_growth()
 
 # ------------------------------------------------------------------ export
 for o in scene.objects: o.select_set(True)

@@ -167,3 +167,5 @@ input[type=checkbox] { accent-color: #a3824a; width: 1rem; height: 1rem; }
   #character-model { height: 35vh; }
 }
 #cc-name { background: var(--panel); color: var(--ink); border: 1px solid var(--line); padding: .35rem .55rem; }
+
+.creator-preview label[hidden] { display: none; }

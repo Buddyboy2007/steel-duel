@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 const GradeShader = {
   uniforms: {
@@ -23,7 +24,7 @@ const GradeShader = {
     void main() {
       vec2 c = vUv - 0.5;
       vec2 uv = vUv - c * punch * 0.035;                          // the lens shoves in a touch on a big hit
-      float split = 0.0015 + punch * 0.006;                       // colour fringing, mostly at the edges
+      float split = punch * 0.006;                               // colour fringing only on heavy impact
       vec3 col;
       col.r = texture2D(tDiffuse, uv + c * split).r;
       col.g = texture2D(tDiffuse, uv).g;
@@ -57,7 +58,7 @@ export function makePost(renderer, scene, camera, { enabled = true, grim = false
   let gtao = null;
   if (ao) {
     gtao = new GTAOPass(scene, camera, 512, 512);
-    gtao.output = GTAOPass.OUTPUT.Default; gtao.blendIntensity = 0.85;
+    gtao.output = GTAOPass.OUTPUT.Default; gtao.blendIntensity = 0.61;
     gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.6, thickness: 1.2, scale: 1.1, samples: 12 });
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     const base = gtao.overrideVisibility.bind(gtao);
@@ -72,6 +73,10 @@ export function makePost(renderer, scene, camera, { enabled = true, grim = false
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), grim ? 0.55 : 0.42, 0.6, 0.82);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());          // tone map + sRGB here, then grade the display-space picture
+  // The composer renders to offscreen textures, where the renderer's canvas
+  // antialias setting doesn't cover weapon tips, seams or the bright rims on armor.
+  const antialias = new ShaderPass(FXAAShader);
+  composer.addPass(antialias);
   const grade = new ShaderPass(GradeShader);
   grade.uniforms.grit.value = grim ? 1.15 : 0.85;
   grade.uniforms.sat.value = grim ? 0.82 : 0.9;
@@ -91,7 +96,12 @@ export function makePost(renderer, scene, camera, { enabled = true, grim = false
   let punchV = 0, flashV = 0, t = 0;
   return {
     enabled: true, composer, bloom, grade, gtao,
-    setSize(w, h) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); },
+    setSize(w, h) {
+      composer.setSize(w, h);
+      bloom.resolution.set(w / 2, h / 2);
+      const ratio = renderer.getPixelRatio();
+      antialias.uniforms.resolution.value.set(1 / (w * ratio), 1 / (h * ratio));
+    },
     punch(k = 1) { punchV = Math.min(1.4, punchV + k); },
     flash(k = 1) { flashV = Math.min(1, flashV + k); },
     // the finishing blow is shown sharp: no lens shove, no colour split

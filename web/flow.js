@@ -91,15 +91,28 @@ export class Flow {
     // that the sim turns in one tick (a stagger, a recoil) turns over a few frames instead of jumping
     for (const sd of ['L', 'R']) { const k = `shoulder${sd}`; if (J[k] && J.chest) J[k] = add(J.chest, mul(unit(sub(J[k], J.chest), unit(sub(T[k], T.chest))), bl(k, 'chest'))); }
     // 3, before the arms: does the off hand hold the weapon? (two-handed grips, a half-sword)
-    const W = p.weapon;
-    const leftWeapon = W?.grip && T.handL && T.handR && dist(W.grip, T.handL) + 0.01 < dist(W.grip, T.handR);
-    const offOnGrip = !leftWeapon && !!(W?.a && W?.b && T.handL && segDist(T.handL, W.a, W.b) < 0.08);
+    const strike = ['attack', 'counter'].includes(snap?.action?.kind) && snap.action.phase === 'active';
+    const casting = snap?.action?.kind === 'shoot' && snap.action.phase === 'active';
+    const W = strike && ref?.weapon ? ref.weapon : p.weapon;
+    const hands = strike && ref?.weapon ? R : T;
+    const leftWeapon = W?.grip && hands.handL && hands.handR && dist(W.grip, hands.handL) + .01 < dist(W.grip, hands.handR);
+    const offOnGrip = !leftWeapon && !ref?.shield && !!(W?.a && W?.b && hands.handL && segDist(hands.handL, W.a, W.b) < .08);
     // 2: arms as two-bone chains with their target lengths
     for (const sd of ['R', 'L']) {
       const sh = J[`shoulder${sd}`], el = `elbow${sd}`, hd = `hand${sd}`;
       if (!sh || !J[el] || !J[hd]) continue;
       if (sd === 'L' && offOnGrip) J[hd] = add(J.handR, sub(T.handL, T.handR));   // the off hand stays where it grips
-      ik(J, T, sh, `shoulder${sd}`, el, hd, s.pole ??= {}, sd, dt, bl);
+      const anchor = (strike && (sd === (leftWeapon ? 'L' : 'R') || (sd === 'L' && offOnGrip))) ||
+        (sd === 'L' && (casting || ref?.shield?.active));
+      if (anchor && ref?.joints?.[hd]) {
+        // The stroke, shield face and cast origin line up with contacts. Let the shoulder
+        // travel a little toward the anchor if its smoothed position is too far away.
+        J[hd] = R[hd];
+        const reach = bl(`shoulder${sd}`, el) + bl(el, hd) - .001;
+        const distance = dist(J[hd], sh);
+        if (distance > reach) J[`shoulder${sd}`] = add(sh, mul(unit(sub(J[hd], sh)), distance - reach));
+      }
+      ik(J, T, J[`shoulder${sd}`], `shoulder${sd}`, el, hd, s.pole ??= {}, sd, dt, bl, anchor && !!ref?.joints?.[hd]);
     }
     // 5: planted feet. The sim moves a foot while it is still on the floor (measured: 0.5 m/s mean slide while
     // planted), which reads as skating. A low foot is pinned where it landed; once the body has drifted too far from
@@ -108,11 +121,12 @@ export class Flow {
     const out = { ...p, joints: J };
     if (W?.a && W?.b && T.handR) {
       const hand = leftWeapon ? 'handL' : 'handR';
-      const o = sub(J[hand], T[hand]);
+      const o = sub(J[hand], strike && ref?.weapon ? R[hand] : T[hand]);
       out.weapon = { ...W, a: add(W.a, o), b: add(W.b, o), ...(W.grip ? { grip: add(W.grip, o) } : {}) };
     }
     // 4: the shield is strapped to the off forearm: carried rigidly with the hand, its facing turned with the forearm
-    if (p.shield && T.handL && T.elbowL) {
+    if (ref?.shield?.active && p.shield) out.shield = ref.shield;
+    else if (p.shield && T.handL && T.elbowL) {
       const r = rotBetween(unit(sub(T.handL, T.elbowL)), unit(sub(J.handL, J.elbowL)));
       out.shield = { ...p.shield, center: add(J.handL, r(sub(p.shield.center, T.handL))), ...(p.shield.normal ? { normal: unit(r(p.shield.normal)) } : {}) };
     }
@@ -167,13 +181,14 @@ function seed(p) {
 // Two-bone IK. The hand is clamped to the arm's reach, and the elbow sits on the circle allowed by the bone lengths.
 // Which way it bends (the pole) is its own eased state: it turns toward the target pose's bend at FLOW.pole, so an
 // elbow that the sim swings to the other side rolls round instead of flipping in one frame.
-function ik(J, T, sh, shK, elK, hdK, poles, side, dt, bl) {
+function ik(J, T, sh, shK, elK, hdK, poles, side, dt, bl, anchored) {
   const u = bl(shK, elK), f = bl(elK, hdK);
   let axis = sub(J[hdK], sh), d = len(axis);
   // soft reach: past 88% of the arm's length the reach eases into a 98.5% ceiling (tanh), so the arm settles into
   // full extension instead of the elbow snapping straight (the bend falls off infinitely fast at full reach)
   const L = u + f, d0 = L * 0.88, cap = L * 0.985, minD = Math.abs(u - f) + 1e-4;
-  const dd = d > d0 ? d0 + (cap - d0) * Math.tanh((d - d0) / (cap - d0)) : Math.max(minD, d);
+  const dd = anchored ? Math.min(L - .00001, Math.max(minD, d))
+    : d > d0 ? d0 + (cap - d0) * Math.tanh((d - d0) / (cap - d0)) : Math.max(minD, d);
   if (dd !== d) { J[hdK] = add(sh, mul(unit(axis, unit(sub(T[hdK], T[shK]))), dd)); axis = sub(J[hdK], sh); d = dd; }
   const n = unit(axis);
   const a = (u * u - f * f + d * d) / (2 * d), h = Math.sqrt(Math.max(0, u * u - a * a));

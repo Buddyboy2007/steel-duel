@@ -8,6 +8,8 @@
 // Under node (tests) there is no location, so everything reads as OFF and the sim tests see the classic view.
 const P = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 const CLASSIC = !P || P.get('classic') === '1';
+const armor = P?.get('armor');
+export const MODERN_ARMOR = armor === 'modern' || armor === 'workshop' || (!CLASSIC && !armor);
 export const SOULS = !CLASSIC && P.get('look') !== 'plain';
 export const HDR = !CLASSIC && P.get('light') !== 'flat';
 export const HUMAN = !CLASSIC && !['classic', 'mesh'].includes(P.get('body'));

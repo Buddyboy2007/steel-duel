@@ -295,6 +295,23 @@ function shellGeometry(slot) {
     }
     P.set(T);
   }
+  if (SOULS) {
+    // Pressed flutes catch a narrow highlight, while rolled edges and the seams between
+    // courses deepen the silhouette. The detail is part of the same skinned surface.
+    for (let j = 0; j < n; j++) {
+      const v = src[j], p = j * 3;
+      const x = P[p], y = P[p + 1], z = P[p + 2];
+      const torso = slot === 'torso';
+      const across = torso ? Math.abs(x) : Math.abs(pos.getX(v));
+      const front = torso ? smooth(.05, .124, z) : smooth(.014, .058, nor.getZ(v));
+      const fluted = torso ? front * smooth(1.12, 1.22, y) * (1 - smooth(1.41, 1.48, y)) : front;
+      const ripple = .5 + .5 * Math.cos(across * (torso ? 115 : 146) - (torso ? y * 6 : 0));
+      const course = y + .20 * x * x;
+      const overlap = torso ? (1 - smooth(.003, .012, Math.abs(course - 1.125))) : 0;
+      const relief = (ripple ** 4 * fluted + overlap * .65 + edge[j] * .67) * .004;
+      for (let k = 0; k < 3; k++) P[p + k] += nor.getComponent(v, k) * relief;
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(P, 3));
   const I = new Uint16Array(n * 4), W = new Float32Array(n * 4);

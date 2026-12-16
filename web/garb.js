@@ -11,8 +11,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BONES, bodyGeometry, loadBody } from './fighter-body.js';
 import { WEAPONS, RANGED } from '../src/sim/catalog.js';
+import { SOULS, MODERN_ARMOR } from './look.js';
+import { applyPBR } from './pbr.js';
 
-export const GARB = typeof location !== 'undefined' && new URLSearchParams(location.search).get('garb') === '1';
+export const GARB = MODERN_ARMOR && new URLSearchParams(location.search).get('garb') !== '0';
 
 export function garbKit(loadout) {
   // every fighter carries a spell now, so the robe goes to the staff (and the old magic ranged pick), unless plated
@@ -123,11 +125,17 @@ function materials(kit, { team, trim }) {
   let tr = new THREE.Color(trim ?? '#b49a62');
   // a trim that would vanish into the cloth becomes undyed linen
   if (Math.hypot(tr.r - cloth.r, tr.g - cloth.g, tr.b - cloth.b) < 0.15) tr = new THREE.Color('#b49a62');
-  return {
+  const mats = {
     cloth: std(cloth, { rough: 0.95 }), trim: std(tr, { rough: 0.85 }),
     leather: std('#4a3424', { rough: 0.75 }), mail: std('#5c5d5f', { rough: 0.55, metal: 0.8 }),
     fur: std('#5a4632', { rough: 1 }), rope: std('#8a7a5a', { rough: 0.95 }), metal: std('#8c7a52', { rough: 0.45, metal: 0.8 }),
   };
+  if (SOULS) {
+    applyPBR(mats.cloth, 'hessian_230', { map: false, repeat: [5, 5], normal: .72, ao: .35 });
+    applyPBR(mats.trim, 'rough_linen', { map: false, repeat: [5, 5], normal: .6, ao: .25 });
+    applyPBR(mats.leather, 'brown_leather', { map: false, repeat: [3, 3], normal: .72, ao: .45 });
+  }
+  return mats;
 }
 
 // dress a body made by makeHumanBody; resolves to the meshes added (they sit in body.skinned, so gore and

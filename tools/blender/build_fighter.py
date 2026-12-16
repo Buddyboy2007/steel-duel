@@ -138,12 +138,24 @@ for s in (-1, 1):
 # ---------------------------------------------------------------- head (centre 0, 1.66, 0; face +Z)
 HC = np.array([0, 1.66, 0.0])
 h = lambda x, y, z: HC + np.array([x, y, z])
-# Featureless oval, sized to the original cranium and helmet socket. Keep normal ears and neck.
+# Face planes share the existing head and helmet envelope. Recessed sockets leave room for the
+# eye assemblies, which the viewer moves independently so the sculpt never has to blink.
 ell(h(0, .017, -.006), (.080, .106, .099), .008)
-ell(h(0, -.053, .017), (.063, .056, .076), .024)
+ell(h(0, -.053, .017), (.068, .061, .076), .031)
+ell(h(0, -.081, .054), (.036, .027, .037), .012)              # chin
+ell(h(0, .002, .093), (.012, .033, .019), .012)               # bridge
+ell(h(0, -.024, .108), (.020, .016, .019), .009)              # nose tip
+ell(h(0, -.053, .085), (.029, .014, .013), .007)              # upper lip plane
+ell(h(0, -.066, .085), (.027, .012, .014), .007)              # lower lip plane
 for s in (-1, 1):
-    ell(h(s * .079, .012, -.006), (.011, .031, .02), .008, axis=(s * .15, 1, -.25))      # ear
-    ell(h(s * .087, .01, -.003), (.005, .018, .011), .004, op='sub')                     # concha
+    ell(h(s * .049, -.026, .047), (.027, .030, .031), .018)   # cheekbone
+    ell(h(s * .037, .035, .073), (.028, .011, .017), .013)   # brow ridge
+    ell(h(s * .014, -.030, .107), (.010, .009, .013), .006)  # nostril wing
+    ell(h(s * .036, .020, .095), (.025, .014, .023), .006, op='sub')
+    ell(h(s * .010, -.036, .119), (.005, .003, .008), .001, op='sub')
+    ell(h(s * .079, .012, -.006), (.011, .031, .020), .008, axis=(s * .15, 1, -.25))
+    ell(h(s * .087, .010, -.003), (.005, .018, .011), .004, op='sub')
+ell(h(0, -.060, .101), (.023, .0028, .009), .002, op='sub') # lip seam
 
 # ---------------------------------------------------------------- arms
 for s, S in ((-1, 'L'), (1, 'R')):
@@ -287,7 +299,16 @@ for _ in range(6): cur = np.array([(cur[i] + cur[n].mean()) * .5 if n else cur[i
 cav = np.clip(1.0 - cur * 2.2, 0.55, 1.08) / 1.08
 bm.free()
 ca = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
-for i, c in enumerate(cav): ca.data[i].color = (c, c, c, 1.0)
+for i, c in enumerate(cav):
+    x, back, y = me.vertices[i].co
+    front = max(0, min(1, (-back - .018) / .075))
+    if y > 1.55 and front:
+        cheek = math.exp(-(((abs(x) - .053) / .038) ** 2 + ((y - 1.632) / .032) ** 2))
+        temple = math.sin(x * 88 + math.sin(y * 95)) * math.sin(y * 109) * .027
+        ca.data[i].color = (c, c * (1 - (.10 * cheek + temple) * front),
+                            c * (1 - (.15 * cheek + temple) * front), 1.0)
+    else:
+        ca.data[i].color = (c, c, c, 1.0)
 
 # materials: skin, and cloth (a breechcloth from waist to mid-thigh, and foot wraps)
 skin = bpy.data.materials.new('skin'); skin.diffuse_color = (.62, .42, .32, 1)

@@ -170,23 +170,23 @@ const addCurves = (...cs) => {
 
 export class Heft {
   constructor() { this.rec = {}; }
+  reset() { this.rec = {}; }
   // a blow landed on fighter c: dir is the horizontal direction it was travelling (attacker toward c)
-  struck(c, dir, damage, held) {
+  struck(c, dir, power, zone) {
     const l = Math.hypot(dir[0], dir[1]) || 1;
-    const amt = SOULS ? Math.min(1.35, 0.35 + (damage ?? 10) / 22) * (held ? 0.6 : 1) : Math.min(1, 0.25 + (damage ?? 10) / 30) * (held ? 0.55 : 1);
     const r = this.rec[c];
-    this.rec[c] = { d: [dir[0] / l, dir[1] / l], amt: Math.max(amt, r && r.t < 0.15 ? r.amt : 0), t: 0 };
+    this.rec[c] = { d: [dir[0] / l, dir[1] / l], amt: Math.max(power, r && r.t < .08 ? r.amt * .86 : 0), zone, t: 0 };
   }
   // dt in sim seconds (frozen by hitstop, slowed in slow motion)
   update(dt) { for (const c in this.rec) { const r = this.rec[c]; if (r) { r.t += dt; if (r.t > (SOULS ? 1.2 : 0.8)) this.rec[c] = null; } } }
 
-  apply(c, pose, snap) {
-    try { return this.applyRaw(c, pose, snap); } catch (err) { console.error('heft', err); return pose; }   // cosmetic: never stall a frame
+  apply(c, pose, snap, reactionOnly = false) {
+    try { return this.applyRaw(c, pose, snap, reactionOnly); } catch (err) { console.error('heft', err); return pose; }   // cosmetic: never stall a frame
   }
-  applyRaw(c, pose, snap) {
+  applyRaw(c, pose, snap, reactionOnly) {
     if (!pose?.joints || pose.rag || snap.state === 'down' || snap.state === 'dead' || snap.state === 'clinch') return pose;
-    const atk = attackCurve(snap), r = this.rec[c];
-    const cv = addCurves(atk && { ...atk, ...['twist', 'sink', 'lunge', 'lift', 'pitch', 'hip', 'shift'].reduce((o, k) => (o[k] = (atk[k] ?? 0) * weightOf(snap), o), {}) }, guardCurve(snap), staggerCurve(snap));
+    const atk = reactionOnly ? null : attackCurve(snap), r = reactionOnly ? this.rec[c] : null;
+    const cv = reactionOnly ? null : addCurves(atk && { ...atk, ...['twist', 'sink', 'lunge', 'lift', 'pitch', 'hip', 'shift'].reduce((o, k) => (o[k] = (atk[k] ?? 0) * weightOf(snap), o), {}) }, guardCurve(snap), staggerCurve(snap));
     if (!cv && !r) return pose;
     const J0 = pose.joints;
     const fwd = [Math.sin(snap.yaw), 0, Math.cos(snap.yaw)], right = [fwd[2], 0, -fwd[0]];
@@ -227,7 +227,7 @@ export class Heft {
       }
       if (!cv || f === 0 || (len(J.shoulderR, J.handR) <= okR && len(J.shoulderL, J.handL) <= okL)) break;
     }
-    let moveHands = false, shieldTurn = 0;
+    let moveHands = false, shieldTurn = 0, recoilAxis, recoilAngle = 0;
     // a shield is strapped to the forearm: it rides with the shoulder and turns with the trunk, instead of hanging
     // where the sim left it while the body coils and leans around it (view only; the sim keeps its own shield)
     if (cv && pose.shield) {
@@ -237,17 +237,21 @@ export class Heft {
       moveHands = true;
     }
     if (r) {
-      // a fast snap back then a slower spring home; the head whips furthest
-      // look=souls: the blow lands deeper and the body is slow to come back from it (a sag, not a bounce)
-      const e = SOULS ? (r.t < 0.09 ? smooth(r.t / 0.09) : Math.exp(-(r.t - 0.09) * 3.2) * Math.cos((r.t - 0.09) * 4.5))
-        : r.t < 0.07 ? smooth(r.t / 0.07) : Math.exp(-(r.t - 0.07) * 6) * Math.cos((r.t - 0.07) * 9);
+      // The first visible contact already has recoil. Recover in one sustained
+      // motion so the fighter doesn't spring forward and back like a rubber joint.
+      const peak = .046, recover = .16 + r.amt * .20;
+      const e = r.t < peak ? .56 + .44 * smooth(r.t / peak)
+        : 1 - smooth(Math.min(1, (r.t - peak) / recover));
       const m = r.amt * e;
+      if (m < .001) return pose;
       const d = [r.d[0], 0, r.d[1]];
       // the trunk is knocked back over the hips along the blow, and the head whips back further on the neck
       const ax = [d[2], 0, -d[0]], arms = ['elbowL', 'elbowR', 'handL', 'handR'];
-      for (const k of [...UPPER, ...arms]) J[k] = rotAbout(J[k], J.pelvis, ax, m * 0.42);
-      J.head = rotAbout(J.head, J.neck, ax, m * 0.45);
-      const push = SOULS ? 0.1 : 0.06, drop = SOULS ? 0.08 : 0.03;   // souls: driven back and down into the knees
+      recoilAxis = ax;
+      recoilAngle = m * (r.zone === 'legs' ? .20 : .37);
+      for (const k of [...UPPER, ...arms]) J[k] = rotAbout(J[k], J.pelvis, ax, recoilAngle);
+      J.head = rotAbout(J.head, J.neck, ax, m * (r.zone === 'head' ? .37 : .19));
+      const push = SOULS ? .105 : .065, drop = r.zone === 'legs' ? .14 : .065;
       for (const k of ['pelvis', 'hipL', 'hipR', ...UPPER, ...arms]) J[k] = [J[k][0] + d[0] * m * push, J[k][1] - Math.abs(m) * drop, J[k][2] + d[2] * m * push];
       // the struck side twists away from the blow
       const side = d[0] * right[0] + d[2] * right[2];
@@ -272,8 +276,20 @@ export class Heft {
       const g = pose.weapon?.grip ?? pose.weapon?.a, dist = (h) => (g && h ? Math.hypot(g[0] - h[0], g[1] - h[1], g[2] - h[2]) : 9);
       const lf = dist(J0.handL) < dist(J0.handR);
       const dw = lf ? dL : dR;
-      if (pose.weapon) out.weapon = { ...pose.weapon, a: add(pose.weapon.a, dw), b: add(pose.weapon.b, dw), ...(pose.weapon.grip ? { grip: add(pose.weapon.grip, dw) } : {}) };
-      if (pose.shield) out.shield = { ...pose.shield, center: add(pose.shield.center, dL), ...(shieldTurn && pose.shield.normal ? { normal: yawAbout(pose.shield.normal, [0, 0, 0], shieldTurn) } : {}) };
+      const follow = (point, pivot, delta) => point && add(recoilAxis ? rotAbout(point, pivot, recoilAxis, recoilAngle) : point, delta);
+      if (pose.weapon) out.weapon = { ...pose.weapon, a: follow(pose.weapon.a, g, dw), b: follow(pose.weapon.b, g, dw),
+        ...(pose.weapon.grip ? { grip: add(g, dw) } : {}) };
+      if (pose.shield) {
+        const normal = pose.shield.normal;
+        out.shield = { ...pose.shield, center: follow(pose.shield.center, J0.handL, dL),
+          normal: !normal ? normal : recoilAxis ? rotAbout(normal, [0, 0, 0], recoilAxis, recoilAngle)
+            : yawAbout(normal, [0, 0, 0], shieldTurn) };
+      }
+      if (pose.flask) out.flask = { ...pose.flask, at: J.handL };
+      if (recoilAxis) {
+        const head = J.head.map((x, i) => x - J.neck[i]), length = Math.hypot(...head) || 1;
+        out.headUp = head.map(x => x / length);
+      }
     }
     return out;
   }
